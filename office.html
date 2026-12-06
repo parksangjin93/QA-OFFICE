@@ -203,8 +203,19 @@ h1,h2{margin:0}
       if (typing) { bub = dots; bg = '#1d4ed8'; }
       else if (a.st === 'review' && !a.moving) { bub = '!'; bg = '#c26100'; }
       else if (a.st === 'warn') { bub = '!'; bg = '#c8323a'; }
-      else if (a.sig) { bub = a.sig; bg = '#6741d9'; }  // 매매 신호가 있을 때만
-      a.bub.hidden = !bub; if (bub) { a.bub.textContent = bub; a.bub.style.background = bg; }
+      else if (a.sig) { bub = a.sig; bg = 'sig'; }  // 매매 신호가 있을 때만. BUY 빨강, SELL 파랑
+      a.bub.hidden = !bub;
+      if (bub && a.bubKey !== bub + '|' + bg) {  // 내용이 바뀔 때만 다시 그린다
+        a.bubKey = bub + '|' + bg; a.bub.textContent = '';
+        if (bg === 'sig') {
+          a.bub.style.background = 'none'; a.bub.style.padding = '0';
+          bub.split(' · ').forEach(function (p, i) {
+            var sp = document.createElement('span'); sp.textContent = p;
+            sp.style.cssText = 'padding:1px 6px;border-radius:8px;background:' + (p.indexOf('BUY') === 0 ? '#c8323a' : '#1d4ed8') + (i ? ';margin-left:3px' : '');
+            a.bub.appendChild(sp);
+          });
+        } else { a.bub.style.background = bg; a.bub.style.padding = ''; a.bub.textContent = bub; }
+      }
       a.screen.style.background = seated ? (a.st === 'warn' ? '#e5484d' : (Math.floor(tick / 10) % 2 ? '#6f9bff' : '#8fb2ff')) : '#454b55';
     });
   }
