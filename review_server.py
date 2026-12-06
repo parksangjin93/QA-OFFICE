@@ -1,0 +1,935 @@
+# -*- coding: utf-8 -*-
+"""QA 검토함 로컬 서버.
+
+회사 PC에서만 띄운다. 127.0.0.1 에만 열리므로 다른 PC에서는 접속할 수 없다.
+Jira 에는 아무것도 쓰지 않는다. 승인 표시까지만 하고, 게시는 별도 게시 스크립트가 한다.
+
+실행:
+    python review_server.py
+    python review_server.py --base "\\\\fs2\\TEAM_ds1\\FW팀\\박상진\\검토함" --port 8790
+    python review_server.py --no-toast        (윈도우 알림 끄기)
+
+브라우저에서 http://127.0.0.1:8790/ (검토함), http://127.0.0.1:8790/office (사무실) 을 연다.
+파이썬 표준 라이브러리만 쓴다. 추가 설치가 필요 없다.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+DEFAULT_BASE = r"\\fs2\TEAM_ds1\FW팀\박상진\검토함"
+DEFAULT_PORT = 8790
+KST = timezone(timedelta(hours=9))
+OPEN_STATES = ("검토 대기", "보류", "게시 실패")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+BASE = DEFAULT_BASE
+WRITE_LOCK = threading.Lock()
+
+# ---------------------------------------------------------------- 마스킹 재검사
+MASKED = re.compile(r"^(\*{3,}|<가림>|<masked>|\[가림\]|x{4,})", re.I)
+SECRET_RULES = [
+    ("비밀번호·키 값",
+     re.compile(r"(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|psk|NET_WIFI_PASSWORD\w*)"
+                r"\s*[\"']?\s*[:=]\s*[\"']?([^\s\"',;]+)", re.I), 2),
+    ("Bearer 토큰", re.compile(r"Bearer\s+([A-Za-z0-9._\-]{20,})"), 1),
+    ("Atlassian 토큰", re.compile(r"(ATATT[A-Za-z0-9_\-=]{20,})"), 1),
+    ("GitLab 토큰", re.compile(r"(glpat-[A-Za-z0-9_\-]{16,})"), 1),
+]
+
+
+def scan_secrets(text):
+    """값이 가려지지 않은 인증 정보로 보이는 줄을 찾는다."""
+    hits = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        for name, rx, group in SECRET_RULES:
+            m = rx.search(line)
+            if m and not MASKED.match(m.group(group)):
+                hits.append({"line": idx, "rule": name, "text": line.strip()[:120]})
+    return hits
+
+
+# ---------------------------------------------------------------- 파일
+def now_iso():
+    return datetime.now(KST).replace(microsecond=0).isoformat()
+
+
+def drafts_dir():
+    return os.path.join(BASE, "drafts")
+
+
+def draft_path(name):
+    """폴더 이름만 받는다. 경로 조각이 섞이면 거부한다."""
+    if (not name or name in (".", "..") or "/" in name or "\\" in name
+            or ":" in name or "\x00" in name):
+        raise ValueError("잘못된 초안 이름")
+    p = os.path.join(drafts_dir(), name)
+    if not os.path.isdir(p):
+        raise FileNotFoundError("초안 폴더가 없습니다: " + name)
+    return p
+
+
+def read_text(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            return f.read()
+    except FileNotFoundError:
+        if default is None:
+            raise
+        return default
+
+
+def write_atomic(path, text):
+    """임시 파일에 쓴 뒤 이름을 바꿔, 반쯤 쓰인 파일이 읽히지 않게 한다."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def md5_file(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_meta(path):
+    return json.loads(read_text(os.path.join(path, "meta.json")))
+
+
+def write_meta(path, meta):
+    write_atomic(os.path.join(path, "meta.json"),
+                 json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+
+
+def items_of(value):
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [str(x) for x in value]
+    if isinstance(value, dict) and isinstance(value.get("items"), list):
+        return [str(x) for x in value["items"]]
+    return []
+
+
+def audit(action, name, detail=""):
+    """누가 언제 무엇을 눌렀는지 log 폴더에 남긴다."""
+    try:
+        d = os.path.join(BASE, "log")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "review_server.log"), "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\t%s\n" % (now_iso(), action, name, detail))
+    except OSError:
+        pass
+
+
+def list_drafts():
+    out = []
+    root = drafts_dir()
+    for name in sorted(os.listdir(root)):
+        p = os.path.join(root, name)
+        if not os.path.isdir(p):
+            continue
+        item = {"dir": name, "meta": None, "error": None}
+        try:
+            item["meta"] = read_meta(p)
+        except Exception as e:  # 깨진 meta.json 도 목록에는 보여준다
+            item["error"] = "%s: %s" % (type(e).__name__, e)
+        out.append(item)
+    out.sort(key=lambda d: (d["meta"] or {}).get("createdAt") or "")
+    return out
+
+
+# ---------------------------------------------------------------- 에이전트 상태 (사무실 화면)
+STALE_MINUTES = 10
+STATE_RANK = {"확인 필요": 3, "승인 대기": 2, "작업 중": 1, "대기": 0}
+
+
+def minutes_since(iso):
+    try:
+        t = datetime.fromisoformat(str(iso))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=KST)
+        return (datetime.now(KST) - t).total_seconds() / 60.0
+    except (TypeError, ValueError):
+        return None
+
+
+def load_status():
+    """status\\company.json, rack.json 을 합친다. 파일이 없으면 그 PC는 '연결 안 됨'이다."""
+    out = {"ok": True, "now": now_iso(), "pcs": {}, "agents": {}}
+    for pc in ("company", "rack"):
+        info = {"present": False, "heartbeatAt": None, "ageMinutes": None, "stale": True, "error": None}
+        try:
+            data = json.loads(read_text(os.path.join(BASE, "status", pc + ".json")))
+            info["present"] = True
+            info["heartbeatAt"] = data.get("heartbeatAt")
+            age = minutes_since(info["heartbeatAt"])
+            info["ageMinutes"] = None if age is None else round(age, 1)
+            info["stale"] = age is None or age > STALE_MINUTES
+            if not info["stale"]:
+                for a in data.get("agents") or []:
+                    if not isinstance(a, dict) or not a.get("id"):
+                        continue
+                    state = a.get("state") if a.get("state") in STATE_RANK else "대기"
+                    new = {"state": state, "doing": str(a.get("doing") or "")[:200],
+                           "updatedAt": a.get("updatedAt"), "done": a.get("done"),
+                           "unit": a.get("unit"), "pc": pc}
+                    if a.get("last"):  # 하네스의 마지막 실행 결과 (수집기 --results)
+                        new["last"] = str(a["last"])[:300]
+                        new["lastLines"] = [str(x)[:200] for x in (a.get("lastLines") or [])[:8]]
+                    old = out["agents"].get(str(a["id"]))
+                    if old is None or STATE_RANK[state] > STATE_RANK[old["state"]]:
+                        out["agents"][str(a["id"])] = new
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            info["error"] = "%s: %s" % (type(e).__name__, e)
+        out["pcs"][pc] = info
+    load_external(out)
+    load_local_checks(out)
+    load_pipeline(out)
+    # 증빙·게시 아바타는 검토함에서 바로 알 수 있다.
+    try:
+        waiting = [d["meta"].get("issueKey") or d["dir"] for d in list_drafts()
+                   if d["meta"] and d["meta"].get("state") == "검토 대기"]
+        out["waiting"] = len(waiting)
+        out["agents"]["proof"] = {
+            "state": "승인 대기" if waiting else "대기",
+            "doing": ("초안 %d건 승인 대기: %s" % (len(waiting), ", ".join(waiting[:3]))) if waiting else "검토 대기 초안 없음",
+            "updatedAt": now_iso(), "done": None, "unit": None, "pc": "company"}
+    except Exception:
+        pass
+    return out
+
+
+PIPE_STAGES = ("리뷰 대기", "리뷰 중", "장비 시험 대기", "초안 검토 대기", "게시 대기", "확인 필요", "끝남")
+
+
+def _job_stage(job):
+    """작업 파일 하나가 지금 어느 단계에서 기다리는지. 초안이 있으면 초안의 실제 상태를 따른다."""
+    steps = job.get("steps") or {}
+    if job.get("state") == "확인 필요" or steps.get("review") == "실패":
+        return "확인 필요"
+    if steps.get("review") == "진행 중":
+        return "리뷰 중"
+    if steps.get("review") == "대기":
+        return "리뷰 대기"
+    if job.get("draftDir"):
+        try:
+            st = read_meta(draft_path(job["draftDir"])).get("state")
+        except Exception:
+            return "끝남"  # 초안이 보관함으로 옮겨졌다
+        return {"검토 대기": "초안 검토 대기", "보류": "초안 검토 대기", "승인": "게시 대기"}.get(st, "끝남")
+    if job.get("state") == "장비 시험 대기":
+        return "장비 시험 대기"
+    return "끝남"
+
+
+def load_pipeline(out):
+    """queue\\*.json 을 읽어 단계별 대기 건수를 세고, 제품 캐릭터(office_config.json 의 pipeline)에 붙인다."""
+    import glob
+    counts = dict((k, 0) for k in PIPE_STAGES)
+    per = {}
+    for path in glob.glob(os.path.join(BASE, "queue", "*.json")):
+        try:
+            job = json.loads(read_text(path))
+            stage = _job_stage(job)
+        except Exception:
+            continue
+        counts[stage] += 1
+        per.setdefault(str(job.get("config") or ""), []).append((stage, job.get("issueKey") or "일감 없음"))
+    out["pipeline"] = counts
+    try:
+        mapping = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("pipeline") or {}
+    except Exception:
+        mapping = {}
+    for config, agent_id in mapping.items():
+        jobs = per.get(config) or []
+        open_jobs = [j for j in jobs if j[0] != "끝남"]
+        parts = []
+        for stage in PIPE_STAGES[:-1]:
+            keys = [k for st, k in open_jobs if st == stage]
+            if keys:
+                parts.append("%s %d건(%s)" % (stage, len(keys), ", ".join(keys[:3]) + (" 외" if len(keys) > 3 else "")))
+        if any(st == "확인 필요" for st, _ in open_jobs):
+            state = "확인 필요"
+        elif any(st == "리뷰 중" for st, _ in open_jobs):
+            state = "작업 중"
+        else:
+            state = "대기"
+        doing = " · ".join(parts) if parts else "기다리는 작업 없음 (끝난 작업 %d건)" % len(jobs)
+        out["agents"][str(agent_id)] = {"state": state, "doing": doing[:200], "updatedAt": now_iso(),
+                                        "done": None, "unit": None, "pc": "company"}
+
+
+def _read_totals(path):
+    """평가액 기록(date,basis,krw,usd,recordedAt)을 날짜순으로 읽는다. 없거나 깨졌으면 빈 목록."""
+    if not path or not os.path.exists(path):
+        return []
+    import csv
+    rows = []
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            for r in csv.reader(f):
+                if len(r) >= 5 and r[0] != "date":
+                    rows.append([r[0], r[1], int(float(r[2])), float(r[3]), r[4]])
+    except Exception:
+        return []
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def _totals_diff(rows, day, show_amount):
+    """day 의 기록과 그 직전 기록의 차이를 한 줄로 만든다."""
+    cur = [r for r in rows if r[0] == day]
+    prev = [r for r in rows if r[0] < day]
+    if not cur or not prev:
+        return "직전 기록이 없어 차이는 다음 기록부터 나옵니다"
+    c, p = cur[0], prev[-1]
+    parts = []
+    for label, i, unit, fmt in (("원화 계좌", 2, "원", "+,d"), ("해외", 3, "달러", "+,.2f")):
+        d = c[i] - p[i]
+        pct = (" (%+.2f%%)" % (d / p[i] * 100)) if p[i] else ""
+        if show_amount:
+            parts.append("%s %s%s%s" % (label, format(d, fmt), unit, pct))
+        else:
+            parts.append("%s %s" % (label, pct.strip(" ()") or "변동 없음"))
+    return "직전 기록(%s) 대비 " % p[0][5:] + ", ".join(parts)
+
+
+def load_local_checks(out):
+    """이 PC에서 도는 예약 작업이 '날짜가 들어간 파일·폴더'를 남겼는지 보고 캐릭터 상태를 정한다.
+
+    office_config.json 의 localChecks 항목 하나가 캐릭터 하나다.
+      path  : {date} 자리에 YYYY-MM-DD 가 들어가는 경로
+      days  : 도는 요일 (0=월 ... 6=일)
+      due   : 이 시각이 지나면 그날 것이 있어야 한다 ("HH:MM")
+    결과는 화면에만 쓰고 공유 폴더에는 저장하지 않는다. 파일 내용은 읽지 않고 있는지와 수정 시각만 본다.
+    """
+    import datetime as _dt
+    try:
+        conf = json.loads(read_text(os.path.join(HERE, "office_config.json")))
+    except Exception:
+        return
+    now = _dt.datetime.now()
+    todo = {"done": 0, "total": 0, "late": 0}
+    out["todo"] = todo
+    for c in conf.get("localChecks") or []:
+        try:
+            links = [{"label": str(k.get("label"))[:30], "url": str(k.get("url"))}
+                     for k in c.get("links") or [] if str(k.get("url", "")).startswith("https://")]
+            if c.get("path"):
+                links.append({"label": "결과 폴더 열기", "open": str(c["id"])})
+            if c.get("kind") == "totals":
+                # 할 일이 아니라 보기 전용 캐릭터: 평가액 기록의 마지막 줄과 그 직전 줄을 보여준다.
+                rows = _read_totals(c.get("totals"))
+                if rows:
+                    last = rows[-1]
+                    doing = "마지막 기록 %s (시트 기준일 %s) · %s" % (
+                        last[4][5:16], last[1], _totals_diff(rows, last[0], bool(c.get("showAmount", True))))
+                    updated = last[4].replace(" ", "T")
+                else:
+                    doing, updated = "평가액 기록이 아직 없습니다. 평일 07:45 시트 갱신이 끝나면 생깁니다.", None
+                out["agents"][str(c["id"])] = {"state": "대기", "doing": doing[:200], "updatedAt": updated,
+                                               "done": None, "unit": None, "pc": "company", "links": links, "today": "none"}
+                continue
+            hh, mm = [int(x) for x in str(c.get("due", "00:00")).split(":")]
+            days = c.get("days") or [0, 1, 2, 3, 4]
+            target = None
+            for back in range(0, 15):
+                d = (now - _dt.timedelta(days=back)).date()
+                if d.weekday() in days and _dt.datetime(d.year, d.month, d.day, hh, mm) <= now:
+                    target = d
+                    break
+            if target is None:
+                continue
+            path = str(c["path"]).replace("{date}", target.isoformat())
+            totals = _read_totals(c.get("totals"))
+            if totals and totals[0][0] <= target.isoformat():
+                # 완료 기록이 있는 작업: 그날 기록이 있어야 끝까지 된 것이다.
+                row = [r for r in totals if r[0] == target.isoformat()]
+                if row:
+                    state = "대기"
+                    doing = "%s 분 반영 완료 (%s)" % (target.isoformat(), row[0][4][5:16])
+                    diff = _totals_diff(totals, target.isoformat(), bool(c.get("showAmount", True)))
+                    if diff:
+                        doing += " · " + diff
+                    updated = now.astimezone().isoformat(timespec="seconds")
+                elif os.path.exists(path):
+                    state, doing = "확인 필요", "%s 분은 시작했지만 완료 기록이 없습니다. 반영이나 검증이 실패했을 수 있습니다." % target.isoformat()
+                    updated = now.astimezone().isoformat(timespec="seconds")
+                else:
+                    state, doing = "확인 필요", "%s 분이 없습니다. %s 까지 끝나야 합니다." % (target.isoformat(), c.get("due"))
+                    updated = now.astimezone().isoformat(timespec="seconds")
+            elif os.path.exists(path):
+                when = _dt.datetime.fromtimestamp(os.path.getmtime(path))
+                state, doing = "대기", "%s 분 완료 (%s)" % (target.isoformat(), when.strftime("%m-%d %H:%M"))
+                updated = when.astimezone().isoformat(timespec="seconds")
+            else:
+                state, doing = "확인 필요", "%s 분이 없습니다. %s 까지 만들어져야 합니다." % (target.isoformat(), c.get("due"))
+                updated = now.astimezone().isoformat(timespec="seconds")
+            if c.get("totals") and not (totals and totals[0][0] <= target.isoformat()):
+                # 평가액 기록이 아직 이 날짜까지 쌓이지 않았다. 왜 차이가 안 보이는지 화면에 적는다.
+                doing += " · 전일 대비는 아직 없음: 평가액 기록이 %s" % (
+                    "%d건(%s부터)뿐이라 다음 평일 07:45 실행 뒤부터 나옵니다" % (len(totals), totals[0][0][5:]) if totals else "없습니다")
+            if c.get("note"):
+                doing += " · " + str(c["note"])
+            # 오늘 할 일인지, 했는지.
+            today = "none"
+            if now.weekday() in days and c.get("todo", True):
+                tday = now.date().isoformat()
+                did = os.path.exists(str(c["path"]).replace("{date}", tday))
+                if did and totals and totals[0][0] <= tday:
+                    did = any(r[0] == tday for r in totals)
+                today = "done" if did else ("pending" if now < _dt.datetime(now.year, now.month, now.day, hh, mm) else "late")
+                todo["total"] += 1
+                todo["done"] += 1 if did else 0
+                todo["late"] += 1 if today == "late" else 0
+            out["agents"][str(c["id"])] = {"state": state, "doing": doing[:200], "updatedAt": updated,
+                                           "done": None, "unit": None, "pc": "company", "links": links, "today": today}
+        except Exception:
+            continue
+
+
+_EXT_CACHE = {"at": 0.0, "url": None, "info": None, "agents": {}}
+
+
+def load_external(out):
+    """회사 밖 PC(집)의 상태를 주소 하나에서 읽어 합친다. office_config.json 의 external.url 이 비어 있으면 아무것도 안 한다.
+
+    받는 형식은 status 폴더의 company.json 과 같다: {"heartbeatAt": "...", "agents": [{"id","state","doing","updatedAt"}]}
+    받은 내용은 남이 쓴 자료로 취급한다. 설정에 있는 external.group 의 캐릭터 id 만, 정해진 항목만 받는다.
+    회사 폴더에는 저장하지 않는다(메모리에만 60초 둔다).
+    """
+    import time
+    import urllib.request
+    try:
+        conf = json.loads(read_text(os.path.join(HERE, "office_config.json")))
+    except Exception:
+        return
+    ext = conf.get("external") or {}
+    url = str(ext.get("url") or "").strip()
+    if not url:
+        return
+    pc = "home"
+    allowed = set(a["id"] for a in conf.get("agents", []) if a.get("group") == ext.get("group", "personal"))
+    c = _EXT_CACHE
+    if c["url"] != url or time.time() - c["at"] > 60:
+        info = {"present": False, "heartbeatAt": None, "ageMinutes": None, "stale": True, "error": None}
+        agents = {}
+        try:
+            if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
+                raise ValueError("https 주소만 허용")
+            req = urllib.request.Request(url, headers={"User-Agent": "qa-office", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                raw = r.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("응답이 너무 큼")
+            data = json.loads(raw.decode("utf-8-sig"))
+            info["present"] = True
+            info["heartbeatAt"] = data.get("heartbeatAt")
+            age = minutes_since(info["heartbeatAt"])
+            info["ageMinutes"] = None if age is None else round(age, 1)
+            info["stale"] = age is None or age > STALE_MINUTES
+            if not info["stale"]:
+                for a in data.get("agents") or []:
+                    if not isinstance(a, dict) or str(a.get("id")) not in allowed:
+                        continue
+                    state = a.get("state") if a.get("state") in STATE_RANK else "대기"
+                    agents[str(a["id"])] = {
+                        "state": state,
+                        # 세부 내용을 회사 화면에 띄울지는 설정으로 정한다. 기본은 상태만.
+                        "doing": str(a.get("doing") or "")[:200] if ext.get("showDoing") else "",
+                        "updatedAt": str(a.get("updatedAt") or "")[:40] or None,
+                        "done": None, "unit": None, "pc": pc}
+        except Exception as e:
+            info["error"] = "%s: %s" % (type(e).__name__, e)
+        c.update({"at": time.time(), "url": url, "info": info, "agents": agents})
+    out["pcs"][pc] = c["info"]
+    out["agents"].update(c["agents"])
+
+
+# ---------------------------------------------------------------- 동작
+class Refused(Exception):
+    def __init__(self, message, lines=None):
+        Exception.__init__(self, message)
+        self.lines = lines or []
+
+
+def act_save(body):
+    p = draft_path(body.get("dir"))
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") not in OPEN_STATES:
+            raise Refused("상태가 %s 이라 본문을 고칠 수 없습니다." % meta.get("state"))
+        write_atomic(os.path.join(p, "post.md"), body.get("post", ""))
+    audit("save", body.get("dir"))
+    return {"ok": True, "message": "post.md를 저장했습니다."}
+
+
+def act_approve(body):
+    name = body.get("dir")
+    p = draft_path(name)
+    post = body.get("post", "")
+    if not post.strip():
+        raise Refused("본문이 비어 있어 승인하지 않았습니다.")
+    hits = scan_secrets(post)
+    if hits:
+        raise Refused("인증 정보로 보이는 값이 %d곳 있어 승인을 멈췄습니다. 가린 뒤 다시 누르세요." % len(hits),
+                      ["%d번째 줄 (%s): %s" % (h["line"], h["rule"], h["text"]) for h in hits])
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") not in OPEN_STATES:
+            raise Refused("그 사이 상태가 %s (으)로 바뀌어 승인하지 않았습니다." % meta.get("state"))
+        problems = len(items_of(meta.get("unsupported"))) + len(items_of(meta.get("missing")))
+        if problems and not body.get("ack"):
+            raise Refused("확인할 문제 %d건에 체크하지 않아 승인하지 않았습니다." % problems)
+        post_path = os.path.join(p, "post.md")
+        write_atomic(post_path, post)
+        meta["state"] = "승인"
+        meta["approvedAt"] = now_iso()
+        meta["approvedHash"] = md5_file(post_path)
+        if problems:
+            meta["problemsAcknowledged"] = problems
+        meta.pop("holdReason", None)
+        meta.pop("heldAt", None)
+        write_meta(p, meta)
+    audit("approve", name, meta["approvedHash"])
+    return {"ok": True, "message": "승인으로 표시했습니다. 승인 해시 " + meta["approvedHash"], "meta": meta}
+
+
+def act_hold(body):
+    name = body.get("dir")
+    p = draft_path(name)
+    reason = (body.get("reason") or "").strip() or "사유 없음"
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") not in OPEN_STATES:
+            raise Refused("그 사이 상태가 %s (으)로 바뀌었습니다." % meta.get("state"))
+        meta["state"] = "보류"
+        meta["holdReason"] = reason
+        meta["heldAt"] = now_iso()
+        write_meta(p, meta)
+    audit("hold", name, reason)
+    return {"ok": True, "message": "보류로 표시했습니다.", "meta": meta}
+
+
+def act_cancel(body):
+    name = body.get("dir")
+    p = draft_path(name)
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") != "승인" or meta.get("commentPosted"):
+            raise Refused("이미 게시가 시작되었거나 승인 상태가 아니라 취소할 수 없습니다.")
+        meta["state"] = "검토 대기"
+        meta["approvedAt"] = None
+        meta["approvedHash"] = None
+        meta.pop("problemsAcknowledged", None)
+        write_meta(p, meta)
+    audit("cancel", name)
+    return {"ok": True, "message": "승인을 취소했습니다.", "meta": meta}
+
+
+def act_check_attachments(body):
+    p = draft_path(body.get("dir"))
+    meta = read_meta(p)
+    results = {}
+    for a in meta.get("attachments") or []:
+        nm = str(a.get("name", ""))
+        if not nm or "/" in nm or "\\" in nm or nm in (".", ".."):
+            results[nm] = "잘못된 파일 이름"
+            continue
+        fp = os.path.join(p, "attach", nm)
+        try:
+            results[nm] = "ok" if md5_file(fp) == str(a.get("md5", "")).lower() else "해시가 다릅니다"
+        except OSError as e:
+            results[nm] = "읽지 못함: %s" % e.__class__.__name__
+    return {"ok": True, "results": results}
+
+
+def act_open_folder(body):
+    p = draft_path(body.get("dir"))
+    if sys.platform != "win32":
+        raise Refused("폴더 열기는 윈도우에서만 됩니다.")
+    os.startfile(p)  # noqa: 탐색기로 폴더만 연다
+    return {"ok": True}
+
+
+def act_open_local(body):
+    """사무실 화면의 '결과 폴더 열기'. office_config.json 의 localChecks 에 적힌 경로만 연다."""
+    import datetime as _dt
+    if sys.platform != "win32":
+        raise Refused("폴더 열기는 윈도우에서만 됩니다.")
+    conf = json.loads(read_text(os.path.join(HERE, "office_config.json")))
+    for c in conf.get("localChecks") or []:
+        if str(c.get("id")) != str(body.get("id")) or not c.get("path"):
+            continue
+        now = _dt.datetime.now()
+        for back in range(0, 15):  # 가장 최근에 만들어진 날짜의 것을 연다
+            path = str(c["path"]).replace("{date}", (now - _dt.timedelta(days=back)).date().isoformat())
+            if os.path.exists(path):
+                os.startfile(path if os.path.isdir(path) else os.path.dirname(path))  # noqa: 탐색기로 폴더만 연다
+                return {"ok": True}
+        raise Refused("최근 2주 안에 만들어진 결과가 없습니다.")
+    raise Refused("설정에 없는 항목입니다.")
+
+
+# ---- 올린 뒤 읽어오기: Jira 에는 읽기(GET)만 한다. 쓰는 요청은 이 파일 어디에도 없다.
+JIRA_CONFIG = os.path.join(os.path.expanduser("~"), ".claude", "skills", "tc-review", "config.local.json")
+
+
+def _adf_text(node):
+    """Jira 댓글 본문(ADF)을 줄글로 바꾼다."""
+    if isinstance(node, str):
+        return node
+    if not isinstance(node, dict):
+        return ""
+    t = node.get("type")
+    if t == "text":
+        return node.get("text", "")
+    if t == "hardBreak":
+        return "\n"
+    if t in ("mention", "emoji", "status", "date"):
+        return str((node.get("attrs") or {}).get("text") or "")
+    if t in ("inlineCard", "blockCard"):
+        return str((node.get("attrs") or {}).get("url") or "")
+    kids = [_adf_text(c) for c in node.get("content", [])]
+    if t == "tableRow":
+        return " | ".join(k.strip() for k in kids) + "\n"
+    inner = "".join(kids)
+    if t in ("paragraph", "heading", "codeBlock", "rule") and not inner.endswith("\n"):
+        inner += "\n"
+    return inner
+
+
+def _jira_time(text):
+    import datetime as _dt
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return _dt.datetime.strptime(text, fmt)
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def jira_my_comments(issue_key):
+    """그 일감에 내가 단 댓글을 최신순으로 돌려준다. 읽기만 한다."""
+    import base64
+    import urllib.parse
+    import urllib.request
+    cfg = json.loads(read_text(JIRA_CONFIG))
+    auth = base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode("utf-8")).decode("ascii")
+    url = "%s/rest/api/3/issue/%s/comment?orderBy=-created&maxResults=100" % (
+        cfg["baseUrl"].rstrip("/"), urllib.parse.quote(issue_key))
+    req = urllib.request.Request(url, headers={"Authorization": "Basic " + auth, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    mine = []
+    for c in data.get("comments") or []:
+        if (c.get("author") or {}).get("accountId") != cfg.get("myAccountId"):
+            continue
+        mine.append({"id": str(c.get("id")), "created": _jira_time(c.get("created")), "createdRaw": c.get("created"),
+                     "updatedRaw": c.get("updated"), "text": _adf_text(c.get("body")).strip() + "\n"})
+    mine.sort(key=lambda c: c["createdRaw"] or "", reverse=True)
+    return mine
+
+
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_LEAD = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*)+")
+
+
+def _norm(line):
+    """마크다운 기호와 공백 차이를 지운다. Jira 가 붙여넣을 때 기호를 서식으로 바꾸기 때문이다."""
+    t = _MD_LINK.sub(r"\1", line)
+    t = _MD_LEAD.sub("", t)
+    t = re.sub(r"[|`*_~]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if re.fullmatch(r"[-: ]*", t):  # 표 구분선, 가로줄
+        return ""
+    return t
+
+
+def compare_post_final(post, final):
+    """초안 줄 가운데 올린 댓글에서 못 찾은 줄, 댓글 줄 가운데 초안에 없던 줄을 찾는다."""
+    final_flat = " ".join(_norm(l) for l in final.splitlines())
+    post_flat = " ".join(_norm(l) for l in post.splitlines())
+    final_flat = re.sub(r"\s+", " ", final_flat)
+    post_flat = re.sub(r"\s+", " ", post_flat)
+    missing = [l.strip() for l in post.splitlines() if len(_norm(l)) >= 2 and _norm(l) not in final_flat]
+    added = [l.strip() for l in final.splitlines() if len(_norm(l)) >= 2 and _norm(l) not in post_flat]
+    return {"missing": missing[:200], "added": added[:200]}
+
+
+def act_fetch_posted(body):
+    import datetime as _dt
+    name = body.get("dir")
+    p = draft_path(name)
+    meta = read_meta(p)
+    if meta.get("state") not in ("승인", "게시 완료"):
+        raise Refused("승인한 초안만 읽어올 수 있습니다. 지금 상태: %s" % meta.get("state"))
+    key = str(meta.get("issueKey") or "")
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key):
+        raise Refused("meta.json 의 일감 번호가 올바르지 않습니다: %s" % key)
+    try:
+        since = _dt.datetime.fromisoformat(str(meta.get("approvedAt")))
+    except ValueError:
+        raise Refused("승인 시각을 읽지 못했습니다.")
+    try:
+        mine = jira_my_comments(key)
+    except Exception as e:
+        raise Refused("Jira 에서 댓글을 읽지 못했습니다: %s: %s" % (type(e).__name__, e))
+    after = [c for c in mine if c["created"] and c["created"] >= since]
+    if not after:
+        raise Refused("%s 에 승인 시각(%s) 이후에 내가 단 댓글이 없습니다. Jira 에 올린 뒤 다시 누르세요. (내 댓글 전체 %d개)"
+                      % (key, meta.get("approvedAt"), len(mine)))
+    c = after[0]
+    post = read_text(os.path.join(p, "post.md"), "")
+    diff = compare_post_final(post, c["text"])
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") not in ("승인", "게시 완료"):
+            raise Refused("그 사이 상태가 %s (으)로 바뀌었습니다." % meta.get("state"))
+        write_atomic(os.path.join(p, "final.md"), c["text"])
+        write_atomic(os.path.join(p, "final_diff.json"), json.dumps(diff, ensure_ascii=False, indent=2) + "\n")
+        meta["state"] = "게시 완료"
+        meta["commentPosted"] = c["created"].isoformat(timespec="seconds")
+        meta["jiraCommentId"] = c["id"]
+        meta["finalFetchedAt"] = now_iso()
+        meta["finalMissing"] = len(diff["missing"])
+        meta["finalAdded"] = len(diff["added"])
+        write_meta(p, meta)
+    audit("fetch-posted", name, "comment %s" % c["id"])
+    msg = "올린 댓글을 읽어 왔습니다 (%s). 초안에서 못 찾은 줄 %d건, 더하거나 고친 줄 %d건." % (
+        meta["commentPosted"], len(diff["missing"]), len(diff["added"]))
+    if len(after) > 1:
+        msg += " 승인 뒤에 단 댓글이 %d개라 가장 최근 것을 골랐습니다." % len(after)
+    return {"ok": True, "message": msg, "meta": meta, "final": c["text"], "diff": diff}
+
+
+def act_unpost(body):
+    """'게시 완료'를 '승인'으로 되돌린다. Jira 의 댓글은 건드리지 않는다(이 서버는 Jira 에 쓰지 못한다)."""
+    name = body.get("dir")
+    p = draft_path(name)
+    with WRITE_LOCK:
+        meta = read_meta(p)
+        if meta.get("state") != "게시 완료":
+            raise Refused("게시 완료 상태가 아니라 되돌릴 것이 없습니다. 지금 상태: %s" % meta.get("state"))
+        old_id = meta.get("jiraCommentId")
+        # 읽어 온 최종본은 지우지 않고 이름만 바꿔 둔다.
+        for fn in ("final.md", "final_diff.json"):
+            src = os.path.join(p, fn)
+            if os.path.exists(src):
+                os.replace(src, os.path.join(p, fn.replace("final", "final.reverted", 1)))
+        meta["state"] = "승인"
+        meta["commentPosted"] = None
+        meta["jiraCommentId"] = None
+        for k in ("finalFetchedAt", "finalMissing", "finalAdded"):
+            meta.pop(k, None)
+        write_meta(p, meta)
+    audit("unpost", name, "comment %s" % old_id)
+    return {"ok": True, "meta": meta,
+            "message": "게시 완료를 되돌려 승인 상태로 바꿨습니다. Jira 에 올린 댓글은 그대로 있습니다. 지우거나 고치려면 Jira 에서 직접 하세요."}
+
+
+ACTIONS = {
+    "/api/save": act_save,
+    "/api/approve": act_approve,
+    "/api/hold": act_hold,
+    "/api/cancel": act_cancel,
+    "/api/check-attachments": act_check_attachments,
+    "/api/open-folder": act_open_folder,
+    "/api/open-local": act_open_local,
+    "/api/fetch-posted": act_fetch_posted,
+    "/api/unpost": act_unpost,
+}
+
+
+# ---------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "QAReview/1"
+
+    def log_message(self, fmt, *args):  # 콘솔을 조용하게
+        pass
+
+    def _host_ok(self):
+        """DNS 리바인딩 방지: Host 가 이 PC 주소일 때만 받는다."""
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        return host in ("127.0.0.1", "localhost")
+
+    def _send(self, code, payload, ctype="application/json; charset=utf-8"):
+        data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, {"ok": False, "message": "이 PC에서만 접속할 수 있습니다."})
+        url = urlparse(self.path)
+        try:
+            if url.path in ("/", "/index.html"):
+                with open(os.path.join(HERE, "review.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path in ("/office", "/office.html"):
+                with open(os.path.join(HERE, "office.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path == "/api/office-config":
+                with open(os.path.join(HERE, "office_config.json"), "rb") as f:
+                    return self._send(200, f.read(), "application/json; charset=utf-8")
+            if url.path == "/api/status":
+                return self._send(200, load_status())
+            if url.path == "/api/drafts":
+                return self._send(200, {"ok": True, "base": BASE, "drafts": list_drafts(), "now": now_iso()})
+            if url.path == "/api/draft":
+                name = (parse_qs(url.query).get("dir") or [""])[0]
+                p = draft_path(name)
+                post = read_text(os.path.join(p, "post.md"), "")
+                meta = read_meta(p)
+                # 승인 뒤에 누가 post.md 를 바꿨으면 복사를 막기 위해 화면에 알려준다.
+                hash_ok = None
+                if meta.get("approvedHash"):
+                    try:
+                        hash_ok = md5_file(os.path.join(p, "post.md")) == meta["approvedHash"]
+                    except OSError:
+                        hash_ok = False
+                return self._send(200, {
+                    "ok": True, "dir": name, "meta": meta, "post": post, "approvedHashOk": hash_ok,
+                    "final": read_text(os.path.join(p, "final.md"), ""),
+                    "finalDiff": (json.loads(read_text(os.path.join(p, "final_diff.json"), "null"))),
+                    "original": read_text(os.path.join(p, "original.md"), post),
+                    "evidence": read_text(os.path.join(p, "evidence.md"), ""),
+                })
+            return self._send(404, {"ok": False, "message": "없는 주소"})
+        except (ValueError, FileNotFoundError) as e:
+            return self._send(404, {"ok": False, "message": str(e)})
+        except Exception as e:
+            return self._send(500, {"ok": False, "message": "%s: %s" % (type(e).__name__, e)})
+
+    def do_POST(self):
+        if not self._host_ok():
+            return self._send(403, {"ok": False, "message": "이 PC에서만 접속할 수 있습니다."})
+        # 다른 사이트가 몰래 요청을 보내지 못하게, 화면이 붙이는 머리말을 요구한다.
+        if self.headers.get("X-QA-Review") != "1":
+            return self._send(403, {"ok": False, "message": "검토함 화면에서 보낸 요청이 아닙니다."})
+        fn = ACTIONS.get(urlparse(self.path).path)
+        if not fn:
+            return self._send(404, {"ok": False, "message": "없는 주소"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 2 * 1024 * 1024:
+                return self._send(413, {"ok": False, "message": "본문이 너무 큽니다."})
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            return self._send(200, fn(body))
+        except Refused as e:
+            return self._send(409, {"ok": False, "message": str(e), "lines": e.lines})
+        except (ValueError, FileNotFoundError) as e:
+            return self._send(400, {"ok": False, "message": str(e)})
+        except Exception as e:
+            return self._send(500, {"ok": False, "message": "%s: %s" % (type(e).__name__, e)})
+
+
+# ---------------------------------------------------------------- 윈도우 알림
+TOAST_PS = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>QA 검토함</text><text>' + $env:QA_TOAST + '</text></binding></visual></toast>')
+$t = New-Object Windows.UI.Notifications.ToastNotification $x
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($t)
+"""
+
+
+def toast(text):
+    """실패해도 서버는 계속 돈다. 알림 문구에는 일감 키와 한 줄만 넣는다."""
+    if sys.platform != "win32":
+        return
+    try:
+        env = dict(os.environ, QA_TOAST=re.sub(r"[<>&'\"]", " ", text)[:120])
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", TOAST_PS],
+                       env=env, timeout=20, capture_output=True)
+    except Exception:
+        pass
+
+
+def watch_new_drafts(interval):
+    seen = None
+    while True:
+        try:
+            waiting = {d["dir"]: d["meta"] for d in list_drafts()
+                       if d["meta"] and d["meta"].get("state") == "검토 대기"}
+            if seen is not None:
+                fresh = [n for n in waiting if n not in seen]
+                if len(fresh) == 1:
+                    toast("[검토 대기] %s" % (waiting[fresh[0]].get("issueKey") or fresh[0]))
+                elif fresh:
+                    toast("[검토 대기] 새 초안 %d건" % len(fresh))
+            seen = set(waiting)
+        except Exception:
+            pass
+        time.sleep(interval)
+
+
+class SingleServer(ThreadingHTTPServer):
+    """같은 포트에 서버가 두 개 뜨지 않게 한다.
+
+    윈도우에서는 기본 설정(주소 재사용)이면 이미 쓰는 포트에도 오류 없이 붙어서,
+    브라우저가 옛 서버와 새 서버 중 어느 쪽에 연결될지 알 수 없게 된다.
+    """
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            import socket
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        ThreadingHTTPServer.server_bind(self)
+
+
+def main():
+    global BASE
+    ap = argparse.ArgumentParser(description="QA 검토함 로컬 서버")
+    ap.add_argument("--base", default=os.environ.get("QA_REVIEW_BASE", DEFAULT_BASE), help="검토함 폴더")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--no-toast", action="store_true", help="윈도우 알림 끄기")
+    args = ap.parse_args()
+    BASE = args.base.rstrip("\\/")
+    if not os.path.isdir(drafts_dir()):
+        print("drafts 폴더를 찾지 못했습니다: " + drafts_dir())
+        return 2
+    if not os.path.isfile(os.path.join(HERE, "review.html")):
+        print("review.html 이 이 스크립트와 같은 폴더에 있어야 합니다.")
+        return 2
+    if not os.path.isfile(os.path.join(HERE, "office.html")):
+        print("참고: office.html 이 없어 사무실 화면(/office)은 열리지 않습니다.")
+    try:
+        httpd = SingleServer(("127.0.0.1", args.port), Handler)  # 이 PC에서만 접속된다
+    except OSError:
+        print("포트 %d 을 이미 다른 프로그램이 쓰고 있습니다. 먼저 띄운 검토함 서버 창을 닫거나 --port 로 다른 번호를 주세요." % args.port)
+        return 2
+    if not args.no_toast:
+        threading.Thread(target=watch_new_drafts, args=(30,), daemon=True).start()
+    print("QA 검토함: http://127.0.0.1:%d/   (검토함 폴더: %s)" % (args.port, BASE))
+    print("끝내려면 Ctrl+C")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QA 검토함</title>
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#f4f2ee;--panel:#ffffff;--sunk:#ebe7df;--line:#ddd7cc;--ink:#1b1d22;--quiet:#5b6270;
+  --blue:#1d4ed8;--blue-bg:#e0eaff;--orange:#8a4200;--orange-bg:#ffeedd;--red:#a1121f;--red-bg:#ffe3e5;
+  --green:#2b6b3a;--green-bg:#e3f4e6;--gray-bg:#eceef1;--code-bg:#1b1d22;--code-ink:#e9ecef;--on-primary:#ffffff;
+  --sans:'Malgun Gothic','맑은 고딕',system-ui,sans-serif;--mono:Consolas,'D2Coding',monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#16181c;--panel:#1f2227;--sunk:#262a31;--line:#363b44;--ink:#eceef1;--quiet:#a3abb8;
+    --blue:#8fb2ff;--blue-bg:#1d2b4d;--orange:#ffb877;--orange-bg:#40280f;--red:#ff9aa2;--red-bg:#451a1e;
+    --green:#8fd39c;--green-bg:#18351f;--gray-bg:#2b3038;--code-bg:#0f1114;--code-ink:#e9ecef;--on-primary:#0f1114;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#16181c;--panel:#1f2227;--sunk:#262a31;--line:#363b44;--ink:#eceef1;--quiet:#a3abb8;
+  --blue:#8fb2ff;--blue-bg:#1d2b4d;--orange:#ffb877;--orange-bg:#40280f;--red:#ff9aa2;--red-bg:#451a1e;
+  --green:#8fd39c;--green-bg:#18351f;--gray-bg:#2b3038;--code-bg:#0f1114;--code-ink:#e9ecef;--on-primary:#0f1114;
+}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
+button,textarea,input{font-family:inherit;font-size:inherit;color:inherit}
+h1,h2,h3{margin:0}
+.wrap{max-width:1440px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+header.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+header.top h1{font-size:24px;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap;background:var(--gray-bg);color:var(--ink)}
+.chip.orange{background:var(--orange-bg);color:var(--orange)}
+.chip.red{background:var(--red-bg);color:var(--red)}
+.chip.blue{background:var(--blue-bg);color:var(--blue)}
+.chip.green{background:var(--green-bg);color:var(--green)}
+.btn{min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:var(--on-primary);font-weight:700}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.pathbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.pathbar label{font-size:12px;color:var(--quiet)}
+.pathbar input{flex:1 1 320px;min-width:0;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-family:var(--mono);font-size:12px}
+.layout{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+aside.list{flex:1 1 320px;max-width:400px;min-width:0;display:flex;flex-direction:column;gap:10px}
+main.detail{flex:999 1 560px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:16px}
+.card{display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;text-align:left;cursor:pointer;width:100%}
+.card[aria-pressed="true"]{border:2px solid var(--ink)}
+.card.alert{border-left:6px solid var(--red)}
+.key{font-family:var(--mono);font-weight:600}
+.quiet{color:var(--quiet);font-size:12px}
+.sect{display:flex;flex-direction:column;gap:6px}
+.sect h3{font-size:14px;font-weight:700}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.check{border-radius:10px;padding:8px 10px;background:var(--green-bg);display:flex;flex-direction:column;gap:2px}
+.check.bad{background:var(--red-bg)}
+.check.info{background:var(--blue-bg)}
+.check span:first-child{font-size:12px;color:var(--quiet)}
+.check span:last-child{font-weight:700;font-size:13px}
+.note{border-radius:10px;padding:10px 12px;background:var(--red-bg);display:flex;flex-direction:column;gap:4px}
+.note.blue{background:var(--blue-bg)}
+.note b{font-size:13px}
+.note li{margin-left:18px}
+textarea{width:100%;min-height:360px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);line-height:1.6}
+pre{margin:0;background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:12px;font-family:var(--mono);font-size:12px;line-height:1.6;overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:360px;overflow-y:auto}
+.cols{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.cols > .sect:first-child{flex:3 1 420px;min-width:0}
+.cols > .side{flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:16px}
+.att{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:12px}
+.att span:first-child{font-family:var(--mono);word-break:break-all}
+.diff{font-family:var(--mono);font-size:12px;display:flex;flex-direction:column;gap:2px}
+.diff .add{color:var(--green)}.diff .del{color:var(--red)}
+.empty{padding:40px 16px;text-align:center;color:var(--quiet)}
+.msg{font-size:13px;font-weight:500}
+.msg.err{color:var(--red)}.msg.ok{color:var(--green)}
+label.ack{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+label.ack input{width:18px;height:18px;margin-top:2px}
+input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);flex:1 1 220px;min-width:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="row">
+      <h1>QA 검토함</h1>
+      <span class="chip orange" id="cntWait">승인 대기 0</span>
+      <span class="chip red" id="cntOld">24시간 넘음 0</span>
+      <span class="chip" id="cntDone">승인·게시 0</span>
+    </div>
+    <div class="row">
+      <span class="quiet" id="lastLoad"></span>
+      <a class="btn" href="/office" style="display:inline-flex;align-items:center;text-decoration:none">사무실 보기</a>
+      <button class="btn" id="btnReload" type="button">새로 고침</button>
+    </div>
+  </header>
+
+  <div class="pathbar"><span class="quiet">검토함 폴더</span><span class="key" id="basePath" style="font-size:12px;word-break:break-all"></span></div>
+
+  <div id="gate" class="empty" hidden></div>
+
+  <div class="layout" id="layout" hidden>
+    <aside class="list" id="list" aria-label="초안 목록"></aside>
+    <main class="detail" id="detail"><div class="empty">왼쪽에서 초안을 고르세요.</div></main>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var POLL_MS = 30000;
+  var drafts = [], selectedDir = null, timer = null;
+  var view = { post: '', original: '', evidence: '', dirty: false, msg: null, ack: false, reason: '', attCheck: {} };
+  var OPEN_STATES = { '검토 대기': 1, '보류': 1, '게시 실패': 1 };
+
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === 'class') n.className = attrs[k];
+      else if (k === 'text') n.textContent = attrs[k];
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), attrs[k]);
+      else n.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return n;
+  }
+  async function api(path, body) {
+    var opt = body === undefined ? {} : {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' }
+    };
+    var res = await fetch(path, opt);
+    var data = await res.json().catch(function () { return { ok: false, message: '서버 응답을 읽지 못했습니다.' }; });
+    if (!data.ok) { var e = new Error(data.message || '요청 실패'); e.lines = data.lines; throw e; }
+    return data;
+  }
+  function listOf(v) {
+    if (!v) return [];
+    if (Array.isArray(v)) return v.map(String);
+    if (Array.isArray(v.items)) return v.items.map(String);
+    return [];
+  }
+  function maskInfo(m) {
+    if (!m) return { added: [], existing: [] };
+    if (m.added || m.existing) return { added: listOf(m.added), existing: listOf(m.existing) };
+    return { added: [], existing: listOf(m) };
+  }
+  function waitHours(meta) { var t = Date.parse(meta.createdAt); return isNaN(t) ? null : (Date.now() - t) / 3600000; }
+  function waitLabel(h) {
+    if (h === null) return '작성 시각 없음';
+    if (h < 1) return Math.max(1, Math.round(h * 60)) + '분 대기';
+    if (h < 48) return Math.round(h) + '시간 대기';
+    return Math.round(h / 24) + '일 대기';
+  }
+  function problemsOf(m) { return listOf(m.unsupported).length + listOf(m.missing).length; }
+  function current() { return drafts.filter(function (x) { return x.dir === selectedDir; })[0]; }
+
+  function renderList() {
+    var list = $('list'); list.textContent = '';
+    var waiting = drafts.filter(function (d) { return d.meta && d.meta.state === '검토 대기'; });
+    var old = waiting.filter(function (d) { var h = waitHours(d.meta); return h !== null && h >= 24; });
+    var done = drafts.filter(function (d) { return d.meta && (d.meta.state === '승인' || d.meta.state === '게시 완료'); });
+    $('cntWait').textContent = '승인 대기 ' + waiting.length;
+    $('cntOld').textContent = '24시간 넘음 ' + old.length;
+    $('cntDone').textContent = '승인·게시 ' + done.length;
+    document.title = (waiting.length ? '(' + waiting.length + ') ' : '') + 'QA 검토함';
+    if (!drafts.length) { list.appendChild(el('div', { class: 'empty', text: 'drafts 폴더에 초안이 없습니다.' })); return; }
+    drafts.forEach(function (d) {
+      var kids, alert = true;
+      if (!d.meta) {
+        kids = [el('span', { class: 'key', text: d.dir }), el('span', { class: 'msg err', text: 'meta.json을 읽지 못했습니다: ' + d.error })];
+      } else {
+        var m = d.meta, h = waitHours(m), isWait = m.state === '검토 대기', bad = problemsOf(m);
+        alert = !!bad;
+        var stChip = isWait ? el('span', { class: 'chip ' + (h !== null && h >= 24 ? 'red' : 'orange'), text: waitLabel(h) })
+          : el('span', { class: 'chip ' + (m.state === '승인' || m.state === '게시 완료' ? 'blue' : 'red'), text: m.state || '상태 없음' });
+        kids = [
+          el('div', { class: 'row', style: 'justify-content:space-between' }, [el('span', { class: 'key', text: m.issueKey || d.dir }), stChip]),
+          el('span', { text: m.verdict || '' }),
+          el('div', { class: 'row' }, [
+            el('span', { class: 'chip', text: m.kind || '종류 없음' }),
+            bad ? el('span', { class: 'chip red', text: '확인할 문제 ' + bad }) : null,
+            el('span', { class: 'quiet', text: m.agent || '' })
+          ])
+        ];
+      }
+      list.appendChild(el('button', { type: 'button', class: 'card' + (alert ? ' alert' : ''), 'aria-pressed': String(selectedDir === d.dir),
+        onclick: function () { select(d.dir); } }, kids));
+    });
+  }
+
+  function lineDiff(a, b) {
+    var A = a.split(/\r?\n/), B = b.split(/\r?\n/), setA = {}, setB = {}, out = [];
+    A.forEach(function (l) { setA[l] = 1; }); B.forEach(function (l) { setB[l] = 1; });
+    A.forEach(function (l) { if (l.trim() && !setB[l]) out.push({ t: 'del', l: l }); });
+    B.forEach(function (l) { if (l.trim() && !setA[l]) out.push({ t: 'add', l: l }); });
+    return out;
+  }
+  function renderDiff() {
+    var box = $('diff'); if (!box) return; box.textContent = '';
+    var diff = lineDiff(view.original, view.post);
+    if (!diff.length) { box.appendChild(el('span', { class: 'quiet', text: '원본과 같습니다.' })); return; }
+    diff.forEach(function (x) { box.appendChild(el('span', { class: x.t, text: (x.t === 'add' ? '+ ' : '- ') + x.l })); });
+  }
+  function setMsg(type, text, lines) { view.msg = { type: type, text: text, lines: lines }; renderDetail(); }
+
+  function renderDetail() {
+    var box = $('detail'); box.textContent = '';
+    var d = current();
+    if (!d) { box.appendChild(el('div', { class: 'empty', text: '왼쪽에서 초안을 고르세요.' })); return; }
+    if (!d.meta) { box.appendChild(el('div', { class: 'msg err', text: 'meta.json을 읽지 못했습니다: ' + d.error })); return; }
+    var m = d.meta, editable = !!OPEN_STATES[m.state];
+    var uns = listOf(m.unsupported), mis = listOf(m.missing), mk = maskInfo(m.masking), problems = uns.length + mis.length;
+
+    box.appendChild(el('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start' }, [
+      el('div', { class: 'sect' }, [
+        el('div', { class: 'row' }, [
+          el('span', { class: 'key', style: 'font-size:16px', text: m.issueKey || d.dir }),
+          el('span', { class: 'chip', text: m.kind || '' }),
+          el('span', { class: 'chip ' + (m.state === '검토 대기' ? 'orange' : m.state === '승인' || m.state === '게시 완료' ? 'blue' : 'red'), text: m.state || '상태 없음' })
+        ]),
+        el('h2', { style: 'font-size:18px;line-height:1.4', text: m.verdict || '' }),
+        el('span', { class: 'quiet', text: [m.agent, m.device, m.version, m.createdAt].filter(Boolean).join(' · ') })
+      ]),
+      el('button', { class: 'btn', type: 'button', text: '폴더 열기',
+        onclick: function () { api('/api/open-folder', { dir: d.dir }).catch(function (e) { setMsg('err', e.message); }); } })
+    ]));
+
+    box.appendChild(el('div', { class: 'checks' }, [
+      el('div', { class: 'check' + (uns.length ? ' bad' : '') }, [el('span', { text: '근거 없는 주장' }), el('span', { text: uns.length + '건' })]),
+      el('div', { class: 'check' + (mis.length ? ' bad' : '') }, [el('span', { text: '누락' }), el('span', { text: mis.length + '건' })]),
+      el('div', { class: 'check info' }, [el('span', { text: '마스킹' }), el('span', { text: '이번 ' + mk.added.length + ' · 기존 ' + mk.existing.length })]),
+      el('div', { class: 'check info' }, [el('span', { text: '1차 / 2차 검증' }), el('span', { text: (m.verify1 || '없음') + ' / ' + (m.verify2 || '없음') })])
+    ]));
+
+    if (problems) {
+      var ul = el('ul', { style: 'margin:0;padding:0' });
+      uns.forEach(function (t) { ul.appendChild(el('li', { text: '근거 없음: ' + t })); });
+      mis.forEach(function (t) { ul.appendChild(el('li', { text: '누락: ' + t })); });
+      box.appendChild(el('div', { class: 'note' }, [el('b', { text: '게시 전에 확인할 문제 ' + problems + '건' }), ul]));
+    }
+    if (m.state === '보류' && m.holdReason) box.appendChild(el('div', { class: 'note' }, [el('b', { text: '보류 사유' }), el('span', { text: m.holdReason })]));
+    if (mk.existing.length || mk.added.length) {
+      var ul2 = el('ul', { style: 'margin:0;padding:0' });
+      mk.added.forEach(function (t) { ul2.appendChild(el('li', { text: '이번에 가림: ' + t })); });
+      mk.existing.forEach(function (t) { ul2.appendChild(el('li', { text: '이미 가려져 있음: ' + t })); });
+      box.appendChild(el('div', { class: 'note blue' }, [el('b', { text: '마스킹 내역' }), ul2]));
+    }
+
+    var ta = el('textarea', { id: 'post', 'aria-label': 'Jira에 올라갈 본문' });
+    ta.value = view.post; ta.readOnly = !editable;
+    ta.addEventListener('input', function () { view.post = ta.value; view.dirty = true; renderDiff(); });
+
+    var attKids = (Array.isArray(m.attachments) ? m.attachments : []).map(function (a) {
+      var res = view.attCheck[a.name];
+      return el('div', { class: 'att' }, [
+        el('span', { text: a.name }),
+        el('span', { class: res === 'ok' ? 'msg ok' : res ? 'msg err' : 'quiet', text: res === 'ok' ? '해시 일치' : res ? res : Math.round((a.size || 0) / 102.4) / 10 + ' KB' })
+      ]);
+    });
+
+    box.appendChild(el('div', { class: 'cols' }, [
+      el('div', { class: 'sect' }, [
+        el('div', { class: 'row', style: 'justify-content:space-between' }, [
+          el('h3', { text: editable ? 'Jira에 올라갈 본문 · 바로 고칠 수 있음' : 'Jira에 올라갈 본문 · 읽기 전용' }),
+          el('span', { class: 'quiet', text: 'post.md' })
+        ]),
+        ta,
+        el('h3', { text: '에이전트 원본과 달라진 줄' }),
+        el('div', { class: 'diff', id: 'diff' })
+      ]),
+      el('div', { class: 'side' }, [
+        el('div', { class: 'sect' }, [
+          el('div', { class: 'row', style: 'justify-content:space-between' }, [el('h3', { text: '근거 발췌' }), el('span', { class: 'quiet', text: 'evidence.md' })]),
+          el('pre', { text: view.evidence || 'evidence.md가 없습니다.' }),
+          el('span', { class: 'quiet', style: 'font-family:var(--mono);word-break:break-all', text: m.logPath ? '원문: ' + m.logPath : '' })
+        ]),
+        el('div', { class: 'sect' }, [
+          el('div', { class: 'row', style: 'justify-content:space-between' }, [
+            el('h3', { text: '첨부 ' + attKids.length }),
+            el('button', { class: 'btn', type: 'button', text: '해시 확인', onclick: checkAttachments })
+          ])
+        ].concat(attKids))
+      ])
+    ]));
+
+    var foot = el('div', { class: 'sect' });
+    if (editable) {
+      if (problems) {
+        var cb = el('input', { type: 'checkbox', id: 'ack' }); cb.checked = view.ack;
+        cb.addEventListener('change', function () { view.ack = cb.checked; renderDetail(); });
+        foot.appendChild(el('label', { class: 'ack', for: 'ack' }, [cb, el('span', { text: '위 문제 ' + problems + '건을 확인했고, 본문에 반영했거나 그대로 올려도 된다고 판단했습니다.' })]));
+      }
+      var reason = el('input', { class: 'reason', type: 'text', id: 'reason', placeholder: '보류 사유 (보류할 때만)', 'aria-label': '보류 사유' });
+      reason.value = view.reason;
+      reason.addEventListener('input', function () { view.reason = reason.value; });
+      var ok = el('button', { class: 'btn primary', type: 'button', text: '검사 후 확인', onclick: approve });
+      ok.disabled = !!problems && !view.ack;
+      foot.appendChild(el('div', { class: 'row' }, [
+        el('button', { class: 'btn', type: 'button', text: '저장만', onclick: savePost }),
+        reason,
+        el('button', { class: 'btn', type: 'button', text: '보류', onclick: function () { hold(view.reason); } }),
+        ok
+      ]));
+      foot.appendChild(el('span', { class: 'quiet', text: '확인을 누르면 본문에 인증 정보가 남았는지 다시 검사한 뒤 승인으로 표시합니다. 승인한 뒤 본문을 복사해 Jira에 직접 붙입니다.' }));
+    } else if (m.state === '승인') {
+      foot.appendChild(el('div', { class: 'row' }, [
+        el('span', { class: 'msg', text: '승인됨 (' + (m.approvedAt || '') + '). 본문을 복사해 Jira 댓글에 직접 붙이세요. 붙인 뒤 고쳐도 됩니다.' }),
+        el('button', { class: 'btn', type: 'button', text: '승인 취소', onclick: cancelApprove }),
+        el('button', { class: 'btn', type: 'button', text: '첨부 폴더 열기',
+          onclick: function () { api('/api/open-folder', { dir: d.dir }).catch(function (e) { setMsg('err', e.message); }); } }),
+        el('button', { class: 'btn primary', type: 'button', id: 'btnCopy', text: '본문 복사', onclick: copyPost }),
+        el('button', { class: 'btn', type: 'button', id: 'btnFetch', text: '올렸음 · 읽어오기', onclick: fetchPosted })
+      ]));
+    } else {
+      var kids = [el('span', { class: 'msg', text: '상태: ' + m.state + (m.commentPosted ? ' · 올린 시각 ' + String(m.commentPosted).slice(0, 16).replace('T', ' ') : '') })];
+      if (m.state === '게시 완료') {
+        kids.push(el('button', { class: 'btn', type: 'button', id: 'btnFetch', text: '다시 읽어오기', onclick: fetchPosted }));
+        kids.push(el('button', { class: 'btn', type: 'button', id: 'btnUnpost', text: '게시 완료 되돌리기', onclick: unpost }));
+      }
+      foot.appendChild(el('div', { class: 'row' }, kids));
+      if (view.finalDiff) {
+        var fd = view.finalDiff, ulm = el('ul', { style: 'margin:0;padding:0' }), ula = el('ul', { style: 'margin:0;padding:0' });
+        (fd.missing || []).forEach(function (t) { ulm.appendChild(el('li', { text: t })); });
+        (fd.added || []).forEach(function (t) { ula.appendChild(el('li', { text: t })); });
+        foot.appendChild(el('div', { class: 'note' + ((fd.missing || []).length ? '' : ' blue') }, [
+          el('b', { text: '초안에는 있는데 올린 댓글에서 못 찾은 줄 ' + (fd.missing || []).length + '건 · 일부러 뺐는지 확인하세요' }), ulm]));
+        foot.appendChild(el('div', { class: 'note blue' }, [
+          el('b', { text: '올리면서 더하거나 고친 줄 ' + (fd.added || []).length + '건' }), ula]));
+      }
+    }
+    if (view.msg) {
+      foot.appendChild(el('div', { class: 'msg ' + view.msg.type, role: 'status', text: view.msg.text }));
+      (view.msg.lines || []).forEach(function (l) { foot.appendChild(el('pre', { text: l })); });
+    }
+    box.appendChild(foot);
+    renderDiff();
+  }
+
+  async function select(dir) {
+    selectedDir = dir;
+    view = { post: '', original: '', evidence: '', dirty: false, msg: null, ack: false, reason: '', attCheck: {}, final: '', finalDiff: null };
+    var d = current();
+    if (d && d.meta) {
+      try {
+        var r = await api('/api/draft?dir=' + encodeURIComponent(dir));
+        d.meta = r.meta; view.post = r.post; view.original = r.original; view.evidence = r.evidence; view.final = r.final || ''; view.finalDiff = r.finalDiff || null;
+      } catch (e) { view.msg = { type: 'err', text: '초안을 읽지 못했습니다: ' + e.message }; }
+    }
+    renderList(); renderDetail();
+  }
+  async function act(path, extra, okType) {
+    var d = current(); if (!d) return;
+    try {
+      var body = { dir: d.dir }; Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
+      var r = await api(path, body);
+      if (r.meta) d.meta = r.meta;
+      view.dirty = false; renderList(); setMsg(okType || 'ok', r.message || '완료');
+    } catch (e) { setMsg('err', e.message, e.lines); }
+  }
+  function savePost() { act('/api/save', { post: view.post }); }
+  function approve() { act('/api/approve', { post: view.post, ack: view.ack }); }
+  function hold(reason) { act('/api/hold', { reason: reason }); }
+  function cancelApprove() { act('/api/cancel'); }
+  // Jira 에 올린 뒤 누른다. 서버가 그 일감에서 내 댓글을 읽어 와 초안과 비교한다(Jira 에는 읽기만).
+  async function fetchPosted() {
+    var d = current(); if (!d) return;
+    try {
+      var r = await api('/api/fetch-posted', { dir: d.dir });
+      if (r.meta) d.meta = r.meta;
+      view.final = r.final || ''; view.finalDiff = r.diff || null;
+      renderList(); setMsg('ok', r.message || '읽어 왔습니다.');
+    } catch (e) { setMsg('err', e.message, e.lines); }
+  }
+  // 게시 완료를 승인으로 되돌린다. Jira 댓글은 그대로 둔다.
+  async function unpost() {
+    var d = current(); if (!d) return;
+    try {
+      var r = await api('/api/unpost', { dir: d.dir });
+      if (r.meta) d.meta = r.meta;
+      view.final = ''; view.finalDiff = null;
+      renderList(); setMsg('ok', r.message || '되돌렸습니다.');
+    } catch (e) { setMsg('err', e.message, e.lines); }
+  }
+  // 승인한 본문만 복사한다. 복사 직전에 서버에서 다시 읽어, 승인 뒤에 파일이 바뀌었으면 복사하지 않는다.
+  async function copyPost() {
+    var d = current(); if (!d) return;
+    try {
+      var r = await api('/api/draft?dir=' + encodeURIComponent(d.dir));
+      if (!r.meta || r.meta.state !== '승인') { d.meta = r.meta; renderList(); return setMsg('err', '승인 상태가 아니라서 복사하지 않았습니다. 화면을 다시 확인하세요.'); }
+      if (r.approvedHashOk !== true) return setMsg('err', '승인한 뒤에 post.md 가 바뀌었습니다. 복사하지 않았습니다. 승인을 취소하고 본문을 다시 확인하세요.');
+      var text = r.post, copied = false;
+      try { await navigator.clipboard.writeText(text); copied = true; } catch (e1) {
+        var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select(); try { copied = document.execCommand('copy'); } catch (e2) {} document.body.removeChild(t);
+      }
+      if (!copied) return setMsg('err', '클립보드에 복사하지 못했습니다. 본문 칸을 눌러 전체 선택(Ctrl+A) 후 복사하세요.');
+      var n = Array.isArray(r.meta.attachments) ? r.meta.attachments.length : 0;
+      setMsg('ok', '본문 전체를 복사했습니다 (' + text.length + '자, ' + text.split('\n').length + '줄). ' + (r.meta.issueKey || '일감') +
+        ' 댓글 창에 붙여 넣으세요.' + (n ? ' 첨부 ' + n + '개는 "첨부 폴더 열기"로 연 폴더의 attach 에서 올립니다.' : ''));
+    } catch (e) { setMsg('err', e.message); }
+  }
+  async function checkAttachments() {
+    var d = current(); if (!d) return;
+    try { view.attCheck = (await api('/api/check-attachments', { dir: d.dir })).results; renderDetail(); }
+    catch (e) { setMsg('err', e.message); }
+  }
+
+  async function reload(fromUser) {
+    try {
+      var r = await api('/api/drafts');
+      drafts = r.drafts; $('basePath').textContent = r.base;
+      $('gate').hidden = true; $('layout').hidden = false;
+      $('lastLoad').textContent = new Date().toLocaleTimeString('ko-KR') + ' 기준';
+      renderList();
+      var ae = document.activeElement;
+      var typing = ae && $('detail').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT');
+      if (selectedDir && !view.dirty && !typing) { if (!current()) selectedDir = null; renderDetail(); }
+    } catch (e) {
+      if (fromUser || !drafts.length) {
+        $('layout').hidden = true; $('gate').hidden = false;
+        $('gate').textContent = '검토함을 읽지 못했습니다: ' + e.message + ' · review_server.py 가 켜져 있는지 확인하세요.';
+      }
+    }
+  }
+  $('btnReload').addEventListener('click', function () { reload(true); });
+  reload(true);
+  timer = setInterval(function () { reload(false); }, POLL_MS);
+})();
+</script>
+</body>
+</html>

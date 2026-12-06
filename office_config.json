@@ -1,0 +1,50 @@
+{
+  "_comment": "사무실 화면의 방, 책상 자리, 캐릭터 목록. 화면 코드(office.html)는 PC마다 같고 이 파일만 다르게 둔다. agents 의 id 는 상태 파일(status\\*.json)의 id 와 같아야 한다. hat: Beret, Head, Cap, Hard, Beanie, Glass, Crown, Bow, Band, Horn.",
+  "selected": "proof",
+  "rooms": [
+    {"x": 20, "y": 20, "w": 560, "h": 300, "fill": "#f7f3ea", "border": "#8a8172", "title": "회사 PC · 증빙·게시와 예약 작업", "note": "1 + 5"},
+    {"x": 600, "y": 20, "w": 580, "h": 300, "fill": "#eef3fb", "border": "#6f7d93", "title": "회사 PC · 제품 검증 (제품 설정)", "note": "8"},
+    {"x": 20, "y": 340, "w": 380, "h": 200, "fill": "#e8ecef", "border": "#55606b", "title": "랙 PC · 하네스 분석 (대상)", "note": "3"},
+    {"x": 410, "y": 340, "w": 370, "h": 200, "fill": "#f4eef7", "border": "#8a6f9a", "title": "개인 (직무 외) · 예약 작업", "note": "4", "group": "personal", "confine": true},
+    {"x": 800, "y": 340, "w": 380, "h": 360, "fill": "#f3efe2", "border": "#8a7a56", "title": "휴게실", "note": "대기 중"},
+    {"x": 20, "y": 560, "w": 760, "h": 140, "fill": "#ece6da", "border": "#9a9080", "title": "복도", "note": ""}
+  ],
+  "spots": {
+    "common": [[60,100],[190,100],[320,100],[450,100],[60,230],[190,230],[320,230],[450,230]],
+    "product": [[630,100],[770,100],[910,100],[1050,100],[630,230],[770,230],[910,230],[1050,230]],
+    "rack": [[50,450],[165,450],[280,450]],
+    "personal": [[430,450],[520,450],[610,450],[700,450]]
+  },
+  "agents": [
+    {"id": "proof", "name": "증빙·게시", "group": "common", "color": "#0c8599", "hat": "Beret", "place": "회사 PC · 에이전트"},
+    {"id": "jira", "name": "Jira 감시", "group": "common", "color": "#2f6fde", "hat": "Head", "place": "회사 PC · 예약 작업"},
+    {"id": "fota", "name": "FOTA·빌드", "group": "common", "color": "#7048e8", "hat": "Head", "place": "회사 PC · 예약 작업"},
+    {"id": "defect", "name": "결함 분석", "group": "common", "color": "#c2255c", "hat": "Head", "place": "회사 PC · 예약 작업"},
+    {"id": "sched", "name": "예약", "group": "common", "color": "#5c940d", "hat": "Head", "place": "회사 PC · 랙 PC · 예약 작업"},
+    {"id": "handover", "name": "인수인계", "group": "common", "color": "#868e96", "hat": "Head", "place": "회사 PC · 랙 PC · 예약 작업"},
+    {"id": "crxv", "name": "CRX", "group": "product", "color": "#1971c2", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "xvdv", "name": "XVD302", "group": "product", "color": "#0b7285", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "xvmv", "name": "XVM508", "group": "product", "color": "#5f3dc4", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "ix", "name": "IX3000", "group": "product", "color": "#2b8a3e", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "kp2", "name": "KP2", "group": "product", "color": "#e03131", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "mcst", "name": "MCST", "group": "product", "color": "#9c36b5", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "tx", "name": "TX4000", "group": "product", "color": "#f08c00", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "jb2", "name": "JB2", "group": "product", "color": "#495057", "hat": "Cap", "place": "회사 PC · 제품 설정"},
+    {"id": "crxh", "name": "CRX 하네스", "group": "rack", "color": "#1864ab", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
+    {"id": "xvdh", "name": "XVD302 하네스", "group": "rack", "color": "#0b7285", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
+    {"id": "xvmh", "name": "XVM508 하네스", "group": "rack", "color": "#5f3dc4", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
+    {"id": "p_csv", "name": "CSV 수집", "group": "personal", "color": "#74b816", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
+    {"id": "p_sheet", "name": "시트 갱신", "group": "personal", "color": "#ae3ec9", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
+    {"id": "p_week", "name": "주봉 데이터", "group": "personal", "color": "#37b24d", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
+    {"id": "p_asset", "name": "자산관리", "group": "personal", "color": "#e67700", "hat": "Crown", "place": "회사 PC · 보기 전용 (포트폴리오 시트)"}
+  ],
+  "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv"},
+  "external": {"_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.", "url": "", "group": "personal", "showDoing": false},
+  "localChecks": [
+    {"id": "p_csv", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\일별_{date}\\시트입력_{date}.json", "days": [0, 1, 2, 3, 4], "due": "07:20", "note": "평일 07:00 시세 받기", "links": [{"label": "일봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071102"}]},
+    {"id": "p_sheet", "path": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\sheet_backup\\{date}", "days": [0, 1, 2, 3, 4], "due": "08:10", "note": "평일 07:45 시트 반영", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "links": [{"label": "요약대시보드 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=2137730434"}]},
+    {"id": "p_week", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\주간_{date}", "days": [0], "due": "10:30", "note": "월요일 10:00 주간 점검", "links": [{"label": "주봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071028"}]},
+    {"id": "p_asset", "kind": "totals", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "todo": false,
+     "links": [{"label": "포트폴리오 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=218607770"}, {"label": "자산 대시보드", "url": "https://claude.ai/artifact/Rj2epL1PMyZaqHXXZSZpha"}]}
+  ]
+}

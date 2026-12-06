@@ -1,0 +1,12 @@
+{
+  "jiraProjects": ["IX", "CRX3212", "TRX", "XVM", "XVD302", "PNX"],
+  "targets": [
+    {
+      "branch": "crx_1.3.x",
+      "project": "fw/dvrs/crx3212",
+      "products": ["CRX3212", "TRX3208", "VMC8PRO"],
+      "config": "CRX",
+      "enabled": true
+    }
+  ]
+}
