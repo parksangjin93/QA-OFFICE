@@ -39,7 +39,7 @@
   "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv"},
   "external": {"_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.", "url": "", "group": "personal", "showDoing": false},
   "signals": {"_comment": "자산 시트 웹앱이 계산한 슈퍼트렌드 전환(BUY/SELL)을 agent 캐릭터에 붙인다. 토큰은 tokenFile 에 한 줄로 직접 넣는다(이 설정 파일에는 적지 않는다). 화면에만 쓰고 공유 폴더에는 저장하지 않는다.",
-    "enabled": false, "agent": "p_sheet", "url": "",
+    "enabled": true, "agent": "p_sheet", "url": "https://script.google.com/macros/s/AKfycbyCrvgMw_Q6u8DS8UkFppfBta_5NsTVEa5gHL1-kh0v2hPbsb38eUo6gDxew-0EDpLU/exec",
     "tokenFile": "C:\\Users\\psj\\Desktop\\각\\위젯\\widget_token.txt", "minutes": 30},
   "localChecks": [
     {"id": "p_csv", "openLabel": "일별 폴더 열기", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\일별_{date}\\시트입력_{date}.json", "days": [0, 1, 2, 3, 4], "due": "07:20", "note": "평일 07:00 시세 받기", "links": [{"label": "일봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071102"}]},
