@@ -174,7 +174,7 @@ h1,h2{margin:0}
     else if (a.st === 'review') {
       if (a.slot < 0) { var taken = {}; agents.forEach(function (o) { if (o !== a && o.slot >= 0) taken[o.slot] = 1; }); var s = 0; while (taken[s]) s++; a.slot = s; }
       a.tx = 52 + a.slot * 46; a.ty = 656;
-    } else { a.slot = -1; var t = lounge(a.grp); a.tx = t[0]; a.ty = t[1]; a.wait = 0; }
+    } else { a.slot = -1; var t = lounge(a.grp); a.tx = t[0]; a.ty = t[1]; a.wait = 0; a.back = true; }
   }
   function step() {
     if (document.hidden) return;
@@ -182,10 +182,10 @@ h1,h2{margin:0}
     var walk = Math.floor(tick / 5) % 2, type = Math.floor(tick / 4) % 2, dots = ['·','··','···'][Math.floor(tick / 8) % 3];
     agents.forEach(function (a) {
       var resting = a.st === 'idle' || a.st === 'off';  // 쉬는 중에는 천천히, 가끔, 조금만 움직인다
-      var dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.sqrt(dx * dx + dy * dy), sp = resting ? 1.5 : 4.5;
+      var dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.sqrt(dx * dx + dy * dy), sp = resting && !a.back ? 1.5 : 4.5;  // 책상·게시판에서 돌아올 때(back)만 보통 속도
       if (dist > sp) { a.x += dx / dist * sp; a.y += dy / dist * sp; a.moving = true; if (Math.abs(dx) > 1) a.face = dx < 0 ? -1 : 1; }
       else {
-        a.x = a.tx; a.y = a.ty; a.moving = false;
+        a.x = a.tx; a.y = a.ty; a.moving = false; a.back = false;
         if (resting) {
           if (a.wait <= 0) a.wait = 400 + Math.floor(Math.random() * 1400);  // 20~90초에 한 번
           else if (--a.wait <= 0) {
@@ -248,7 +248,10 @@ h1,h2{margin:0}
       a.links = s && s.links || []; a.today = s && s.today || '';
       a.last = s && s.last || ''; a.lastLines = s && s.lastLines || [];
       a.when = s && s.updatedAt ? '갱신 ' + String(s.updatedAt).slice(0, 16).replace('T', ' ') + (s.done != null ? ' · 이번 주 완료 ' + s.done + (s.unit || '') : '') : '';
-      if (st !== a.st) { a.st = st; retarget(a); }
+      if (st !== a.st) {
+        var wasRest = a.st === 'idle' || a.st === 'off', nowRest = st === 'idle' || st === 'off';
+        a.st = st; if (!(wasRest && nowRest)) retarget(a);  // 쉬는 상태끼리 바뀔 때는 자리를 옮기지 않는다
+      }
       a.el.classList.toggle('off', st === 'off');
       cnt[st]++;
     });
