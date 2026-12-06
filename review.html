@@ -45,6 +45,7 @@ header.top h1{font-size:24px;font-weight:700}
 .btn{min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer}
 .btn.primary{background:var(--blue);border-color:var(--blue);color:var(--on-primary);font-weight:700}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.tab[aria-pressed="true"]{border-color:var(--blue);color:var(--blue);font-weight:700}
 .pathbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .pathbar label{font-size:12px;color:var(--quiet)}
 .pathbar input{flex:1 1 320px;min-width:0;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-family:var(--mono);font-size:12px}
@@ -93,6 +94,8 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
       <span class="chip orange" id="cntWait">승인 대기 0</span>
       <span class="chip red" id="cntOld">24시간 넘음 0</span>
       <span class="chip" id="cntDone">승인·게시 0</span>
+      <button class="btn tab" id="tabDrafts" type="button" aria-pressed="true">검토</button>
+      <button class="btn tab" id="tabArchive" type="button" aria-pressed="false">보관 0</button>
     </div>
     <div class="row">
       <span class="quiet" id="lastLoad"></span>
@@ -116,6 +119,8 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
   'use strict';
   var POLL_MS = 30000;
   var drafts = [], selectedDir = null, timer = null;
+  var tabBox = 'drafts';  // 'drafts' 검토 중, 'archive' 보관
+  function boxQ(first) { return tabBox === 'archive' ? (first ? '?' : '&') + 'box=archive' : ''; }
   var view = { post: '', original: '', evidence: '', dirty: false, msg: null, ack: false, reason: '', attCheck: {} };
   var OPEN_STATES = { '검토 대기': 1, '보류': 1, '게시 실패': 1 };
 
@@ -167,11 +172,13 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     var waiting = drafts.filter(function (d) { return d.meta && d.meta.state === '검토 대기'; });
     var old = waiting.filter(function (d) { var h = waitHours(d.meta); return h !== null && h >= 24; });
     var done = drafts.filter(function (d) { return d.meta && (d.meta.state === '승인' || d.meta.state === '게시 완료'); });
-    $('cntWait').textContent = '승인 대기 ' + waiting.length;
-    $('cntOld').textContent = '24시간 넘음 ' + old.length;
-    $('cntDone').textContent = '승인·게시 ' + done.length;
-    document.title = (waiting.length ? '(' + waiting.length + ') ' : '') + 'QA 검토함';
-    if (!drafts.length) { list.appendChild(el('div', { class: 'empty', text: 'drafts 폴더에 초안이 없습니다.' })); return; }
+    if (tabBox === 'drafts') {  // 위쪽 숫자는 검토 중인 초안 기준이다. 보관 탭에서는 건드리지 않는다.
+      $('cntWait').textContent = '승인 대기 ' + waiting.length;
+      $('cntOld').textContent = '24시간 넘음 ' + old.length;
+      $('cntDone').textContent = '승인·게시 ' + done.length;
+      document.title = (waiting.length ? '(' + waiting.length + ') ' : '') + 'QA 검토함';
+    }
+    if (!drafts.length) { list.appendChild(el('div', { class: 'empty', text: tabBox === 'archive' ? '보관한 초안이 없습니다.' : 'drafts 폴더에 초안이 없습니다.' })); return; }
     drafts.forEach(function (d) {
       var kids, alert = true;
       if (!d.meta) {
@@ -216,7 +223,7 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     var d = current();
     if (!d) { box.appendChild(el('div', { class: 'empty', text: '왼쪽에서 초안을 고르세요.' })); return; }
     if (!d.meta) { box.appendChild(el('div', { class: 'msg err', text: 'meta.json을 읽지 못했습니다: ' + d.error })); return; }
-    var m = d.meta, editable = !!OPEN_STATES[m.state];
+    var m = d.meta, editable = tabBox === 'drafts' && !!OPEN_STATES[m.state];
     var uns = listOf(m.unsupported), mis = listOf(m.missing), mk = maskInfo(m.masking), problems = uns.length + mis.length;
 
     box.appendChild(el('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start' }, [
@@ -229,8 +236,12 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
         el('h2', { style: 'font-size:18px;line-height:1.4', text: m.verdict || '' }),
         el('span', { class: 'quiet', text: [m.agent, m.device, m.version, m.createdAt].filter(Boolean).join(' · ') })
       ]),
-      el('button', { class: 'btn', type: 'button', text: '폴더 열기',
-        onclick: function () { api('/api/open-folder', { dir: d.dir }).catch(function (e) { setMsg('err', e.message); }); } })
+      el('div', { class: 'row' }, [
+        tabBox === 'drafts' ? el('button', { class: 'btn', type: 'button', text: '보관', title: '지우지 않고 보관 탭으로 옮깁니다',
+          onclick: function () { moveBox('/api/archive'); } }) : null,
+        el('button', { class: 'btn', type: 'button', text: '폴더 열기',
+          onclick: function () { api('/api/open-folder', { dir: d.dir, box: tabBox }).catch(function (e) { setMsg('err', e.message); }); } })
+      ])
     ]));
 
     box.appendChild(el('div', { class: 'checks' }, [
@@ -292,7 +303,12 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     ]));
 
     var foot = el('div', { class: 'sect' });
-    if (editable) {
+    if (tabBox === 'archive') {
+      foot.appendChild(el('div', { class: 'row' }, [
+        el('span', { class: 'msg', text: '보관됨' + (m.archivedAt ? ' (' + String(m.archivedAt).slice(0, 16).replace('T', ' ') + ')' : '') + ' · 보관 당시 상태: ' + (m.state || '없음') + ' · 여기서는 보기만 됩니다.' }),
+        el('button', { class: 'btn', type: 'button', text: '검토함으로 되돌리기', onclick: function () { moveBox('/api/restore'); } })
+      ]));
+    } else if (editable) {
       if (problems) {
         var cb = el('input', { type: 'checkbox', id: 'ack' }); cb.checked = view.ack;
         cb.addEventListener('change', function () { view.ack = cb.checked; renderDetail(); });
@@ -315,7 +331,7 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
         el('span', { class: 'msg', text: '승인됨 (' + (m.approvedAt || '') + '). 본문을 복사해 Jira 댓글에 직접 붙이세요. 붙인 뒤 고쳐도 됩니다.' }),
         el('button', { class: 'btn', type: 'button', text: '승인 취소', onclick: cancelApprove }),
         el('button', { class: 'btn', type: 'button', text: '첨부 폴더 열기',
-          onclick: function () { api('/api/open-folder', { dir: d.dir }).catch(function (e) { setMsg('err', e.message); }); } }),
+          onclick: function () { api('/api/open-folder', { dir: d.dir, box: tabBox }).catch(function (e) { setMsg('err', e.message); }); } }),
         el('button', { class: 'btn primary', type: 'button', id: 'btnCopy', text: '본문 복사', onclick: copyPost }),
         el('button', { class: 'btn', type: 'button', id: 'btnFetch', text: '올렸음 · 읽어오기', onclick: fetchPosted })
       ]));
@@ -350,7 +366,7 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     var d = current();
     if (d && d.meta) {
       try {
-        var r = await api('/api/draft?dir=' + encodeURIComponent(dir));
+        var r = await api('/api/draft?dir=' + encodeURIComponent(dir) + boxQ(false));
         d.meta = r.meta; view.post = r.post; view.original = r.original; view.evidence = r.evidence; view.final = r.final || ''; view.finalDiff = r.finalDiff || null;
       } catch (e) { view.msg = { type: 'err', text: '초안을 읽지 못했습니다: ' + e.message }; }
     }
@@ -413,9 +429,25 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     catch (e) { setMsg('err', e.message); }
   }
 
+  async function moveBox(path) {
+    var d = current(); if (!d) return;
+    try {
+      await api(path, { dir: d.dir });
+      selectedDir = null; await reload(true); renderDetail();
+    } catch (e) { setMsg('err', e.message, e.lines); }
+  }
+  function setBox(b) {
+    if (view.dirty && !window.confirm('저장하지 않은 본문 수정이 있습니다. 탭을 바꾸면 사라집니다. 바꿀까요?')) return;
+    tabBox = b; selectedDir = null; drafts = []; view.dirty = false;
+    $('tabDrafts').setAttribute('aria-pressed', String(b === 'drafts'));
+    $('tabArchive').setAttribute('aria-pressed', String(b === 'archive'));
+    renderList(); renderDetail(); reload(true);
+  }
   async function reload(fromUser) {
     try {
-      var r = await api('/api/drafts');
+      var asked = tabBox, r = await api('/api/drafts' + boxQ(true));
+      if (asked !== tabBox) return;  // 기다리는 사이 탭이 바뀌었다
+      $('tabArchive').textContent = '보관 ' + (r.archivedCount || 0);
       drafts = r.drafts; $('basePath').textContent = r.base;
       $('gate').hidden = true; $('layout').hidden = false;
       $('lastLoad').textContent = new Date().toLocaleTimeString('ko-KR') + ' 기준';
@@ -431,6 +463,8 @@ input.reason{min-height:40px;padding:0 10px;border:1px solid var(--line);border-
     }
   }
   $('btnReload').addEventListener('click', function () { reload(true); });
+  $('tabDrafts').addEventListener('click', function () { setBox('drafts'); });
+  $('tabArchive').addEventListener('click', function () { setBox('archive'); });
   reload(true);
   timer = setInterval(function () { reload(false); }, POLL_MS);
 })();

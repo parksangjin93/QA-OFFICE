@@ -66,12 +66,21 @@ def drafts_dir():
     return os.path.join(BASE, "drafts")
 
 
-def draft_path(name):
+def archive_dir():
+    return os.path.join(BASE, "archive")
+
+
+def box_dir(box):
+    """box 는 'drafts'(검토 중) 또는 'archive'(보관) 둘뿐이다."""
+    return archive_dir() if box == "archive" else drafts_dir()
+
+
+def draft_path(name, box="drafts"):
     """폴더 이름만 받는다. 경로 조각이 섞이면 거부한다."""
     if (not name or name in (".", "..") or "/" in name or "\\" in name
             or ":" in name or "\x00" in name):
         raise ValueError("잘못된 초안 이름")
-    p = os.path.join(drafts_dir(), name)
+    p = os.path.join(box_dir(box), name)
     if not os.path.isdir(p):
         raise FileNotFoundError("초안 폴더가 없습니다: " + name)
     return p
@@ -133,9 +142,11 @@ def audit(action, name, detail=""):
         pass
 
 
-def list_drafts():
+def list_drafts(box="drafts"):
     out = []
-    root = drafts_dir()
+    root = box_dir(box)
+    if box == "archive" and not os.path.isdir(root):
+        return out
     for name in sorted(os.listdir(root)):
         p = os.path.join(root, name)
         if not os.path.isdir(p):
@@ -146,8 +157,18 @@ def list_drafts():
         except Exception as e:  # 깨진 meta.json 도 목록에는 보여준다
             item["error"] = "%s: %s" % (type(e).__name__, e)
         out.append(item)
-    out.sort(key=lambda d: (d["meta"] or {}).get("createdAt") or "")
+    if box == "archive":  # 보관함은 최근에 넣은 것부터
+        out.sort(key=lambda d: (d["meta"] or {}).get("archivedAt") or (d["meta"] or {}).get("createdAt") or "", reverse=True)
+    else:
+        out.sort(key=lambda d: (d["meta"] or {}).get("createdAt") or "")
     return out
+
+
+def count_archived():
+    try:
+        return sum(1 for n in os.listdir(archive_dir()) if os.path.isdir(os.path.join(archive_dir(), n)))
+    except OSError:
+        return 0
 
 
 # ---------------------------------------------------------------- 에이전트 상태 (사무실 화면)
@@ -558,8 +579,49 @@ def act_check_attachments(body):
     return {"ok": True, "results": results}
 
 
+def act_archive(body):
+    """초안 폴더를 drafts 에서 archive 로 옮긴다. 지우지 않는다."""
+    name = body.get("dir")
+    p = draft_path(name)
+    with WRITE_LOCK:
+        try:
+            meta = read_meta(p)
+        except Exception:  # meta 가 깨진 초안도 보관은 할 수 있어야 한다
+            meta = None
+        if meta is not None:
+            if meta.get("state") == "승인" and not meta.get("commentPosted"):
+                raise Refused("승인만 하고 아직 Jira에 올리지 않은 초안입니다. 승인을 취소하거나, 올린 뒤에 보관하세요.")
+            meta["archivedAt"] = now_iso()
+            write_meta(p, meta)
+        os.makedirs(archive_dir(), exist_ok=True)
+        dest_name = name
+        if os.path.exists(os.path.join(archive_dir(), dest_name)):
+            dest_name = "%s_%s" % (name, datetime.now(KST).strftime("%H%M%S"))
+        os.rename(p, os.path.join(archive_dir(), dest_name))
+    audit("archive", name, dest_name)
+    return {"ok": True, "message": "보관함으로 옮겼습니다.", "dir": dest_name}
+
+
+def act_restore(body):
+    """보관함의 초안을 다시 검토함(drafts)으로 되돌린다."""
+    name = body.get("dir")
+    p = draft_path(name, "archive")
+    with WRITE_LOCK:
+        if os.path.exists(os.path.join(drafts_dir(), name)):
+            raise Refused("검토함에 같은 이름의 초안이 이미 있습니다. 그쪽을 먼저 보관하세요.")
+        try:
+            meta = read_meta(p)
+            meta.pop("archivedAt", None)
+            write_meta(p, meta)
+        except Exception:
+            pass
+        os.rename(p, os.path.join(drafts_dir(), name))
+    audit("restore", name)
+    return {"ok": True, "message": "검토함으로 되돌렸습니다.", "dir": name}
+
+
 def act_open_folder(body):
-    p = draft_path(body.get("dir"))
+    p = draft_path(body.get("dir"), body.get("box") or "drafts")
     if sys.platform != "win32":
         raise Refused("폴더 열기는 윈도우에서만 됩니다.")
     os.startfile(p)  # noqa: 탐색기로 폴더만 연다
@@ -749,6 +811,8 @@ ACTIONS = {
     "/api/cancel": act_cancel,
     "/api/check-attachments": act_check_attachments,
     "/api/open-folder": act_open_folder,
+    "/api/archive": act_archive,
+    "/api/restore": act_restore,
     "/api/open-local": act_open_local,
     "/api/fetch-posted": act_fetch_posted,
     "/api/unpost": act_unpost,
@@ -794,10 +858,12 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/status":
                 return self._send(200, load_status())
             if url.path == "/api/drafts":
-                return self._send(200, {"ok": True, "base": BASE, "drafts": list_drafts(), "now": now_iso()})
+                box = "archive" if (parse_qs(url.query).get("box") or [""])[0] == "archive" else "drafts"
+                return self._send(200, {"ok": True, "base": BASE, "box": box, "drafts": list_drafts(box),
+                                        "archivedCount": count_archived(), "now": now_iso()})
             if url.path == "/api/draft":
                 name = (parse_qs(url.query).get("dir") or [""])[0]
-                p = draft_path(name)
+                p = draft_path(name, "archive" if (parse_qs(url.query).get("box") or [""])[0] == "archive" else "drafts")
                 post = read_text(os.path.join(p, "post.md"), "")
                 meta = read_meta(p)
                 # 승인 뒤에 누가 post.md 를 바꿨으면 복사를 막기 위해 화면에 알려준다.
