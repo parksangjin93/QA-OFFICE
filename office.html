@@ -181,13 +181,17 @@ h1,h2{margin:0}
     tick++;
     var walk = Math.floor(tick / 5) % 2, type = Math.floor(tick / 4) % 2, dots = ['·','··','···'][Math.floor(tick / 8) % 3];
     agents.forEach(function (a) {
-      var dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.sqrt(dx * dx + dy * dy), sp = 4.5;
+      var resting = a.st === 'idle' || a.st === 'off';  // 쉬는 중에는 천천히, 가끔, 조금만 움직인다
+      var dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.sqrt(dx * dx + dy * dy), sp = resting ? 1.5 : 4.5;
       if (dist > sp) { a.x += dx / dist * sp; a.y += dy / dist * sp; a.moving = true; if (Math.abs(dx) > 1) a.face = dx < 0 ? -1 : 1; }
       else {
         a.x = a.tx; a.y = a.ty; a.moving = false;
-        if (a.st === 'idle' || a.st === 'off') {
-          if (a.wait <= 0) a.wait = 40 + Math.floor(Math.random() * 90);
-          else if (--a.wait <= 0) { var t = lounge(a.grp); a.tx = t[0]; a.ty = t[1]; }
+        if (resting) {
+          if (a.wait <= 0) a.wait = 400 + Math.floor(Math.random() * 1400);  // 20~90초에 한 번
+          else if (--a.wait <= 0) {
+            var t = lounge(a.grp);  // 방 안의 임의 지점 쪽으로 최대 60px 만 옮긴다
+            a.tx = a.x + Math.max(-60, Math.min(60, t[0] - a.x)); a.ty = a.y + Math.max(-60, Math.min(60, t[1] - a.y));
+          }
         }
       }
       var seated = !a.moving && (a.st === 'work' || a.st === 'warn'), typing = seated && a.st === 'work';
