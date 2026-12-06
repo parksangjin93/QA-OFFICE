@@ -533,23 +533,26 @@ def _fetch_signals(sig):
             raise ValueError("웹앱이 거절: %s" % str(data.get("error"))[:40])
         if data.get("nonce") != nonce:
             raise ValueError("응답 확인값이 다름")
-        lines, counts = [], []
+        lines, counts, total = [], [], {"BUY": 0, "SELL": 0}
         for label, key, day in (("일봉", "stDaily", "date"), ("주봉", "stTurn", "week")):
             for side in ("BUY", "SELL"):
                 items = [x for x in data.get(key) or [] if isinstance(x, dict) and x.get("signal") == side]
                 counts.append("%s %s %d" % (label, side, len(items)))
+                total[side] += len(items)
                 if items:
                     names = ["%s(%s)" % (str(x.get("name") or x.get("code") or "?")[:20], str(x.get(day) or "")[5:10]) for x in items[:8]]
                     lines.append("%s %s: %s%s" % (label, side, ", ".join(names), " 외 %d" % (len(items) - 8) if len(items) > 8 else ""))
         _SIG["res"] = {"last": "슈퍼트렌드 전환 (%s 확인, 시트 계산값) · %s" % (time.strftime("%H:%M"), " · ".join(counts)),
-                       "lastLines": lines}
+                       "lastLines": lines,
+                       # 아바타 머리 위 말풍선. 신호가 하나도 없으면 띄우지 않는다.
+                       "bubble": " · ".join("%s %d" % (k, total[k]) for k in ("BUY", "SELL") if total[k])}
     except Exception as e:
         old = _SIG.get("res") or {}
         why = ("%s: %s" % (type(e).__name__, e))[:120]
         if getattr(e, "code", None) in (401, 403):
             why = "웹앱이 구글 로그인을 요구함. 배포의 액세스 권한이 '모든 사용자'가 아니면 이 PC에서는 못 읽습니다"
         _SIG["res"] = {"last": "매매 신호를 읽지 못함 (%s) %s" % (time.strftime("%H:%M"), why),
-                       "lastLines": old.get("lastLines") or []}
+                       "lastLines": old.get("lastLines") or [], "bubble": old.get("bubble") or ""}
     finally:
         _SIG["at"] = time.time()
         _SIG["busy"] = False
@@ -576,6 +579,8 @@ def load_signals(out):
     if _SIG["res"]:
         a["last"] = _SIG["res"]["last"][:300]
         a["lastLines"] = [str(x)[:200] for x in _SIG["res"]["lastLines"][:8]]
+        if _SIG["res"].get("bubble"):
+            a["bubble"] = str(_SIG["res"]["bubble"])[:24]
 
 
 # ---------------------------------------------------------------- 동작
