@@ -70,7 +70,7 @@ h1,h2{margin:0}
       <div class="row" style="justify-content:space-between"><h2 id="sName" style="font-size:20px"></h2><span class="chip" id="sState"></span></div>
       <span class="quiet" id="sPlace"></span>
       <span id="sToday" hidden></span>
-      <span id="sDoing"></span>
+      <span id="sDoing" style="white-space:pre-line"></span>
       <span id="sLast" hidden style="white-space:pre-line"></span>
       <div class="row" id="sLinks" style="flex-wrap:wrap;gap:8px"></div>
       <span class="quiet" id="sWhen"></span>
@@ -226,7 +226,7 @@ h1,h2{margin:0}
       else {
         e = document.createElement('button'); e.type = 'button';
         e.addEventListener('click', function () {
-          fetch('/api/open-local', { method: 'POST', body: JSON.stringify({ id: k.open }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } })
+          fetch('/api/open-local', { method: 'POST', body: JSON.stringify({ id: k.open, n: k.n }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } })
             .then(function (r) { return r.json(); }).then(function (d) { if (!d.ok) alert(d.message || '열지 못했습니다.'); });
         });
       }

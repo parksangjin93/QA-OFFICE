@@ -219,6 +219,7 @@ def load_status():
         out["pcs"][pc] = info
     load_external(out)
     load_local_checks(out)
+    load_signals(out)
     load_pipeline(out)
     # 증빙·게시 아바타는 검토함에서 바로 알 수 있다.
     try:
@@ -346,12 +347,13 @@ def load_local_checks(out):
     now = _dt.datetime.now()
     todo = {"done": 0, "total": 0, "late": 0}
     out["todo"] = todo
-    for c in conf.get("localChecks") or []:
+    seen = set()  # 같은 id 가 두 번 나오면 한 캐릭터로 합친다
+    for idx, c in enumerate(conf.get("localChecks") or []):
         try:
             links = [{"label": str(k.get("label"))[:30], "url": str(k.get("url"))}
                      for k in c.get("links") or [] if str(k.get("url", "")).startswith("https://")]
             if c.get("path"):
-                links.append({"label": "결과 폴더 열기", "open": str(c["id"])})
+                links.append({"label": str(c.get("openLabel") or "결과 폴더 열기")[:30], "open": str(c["id"]), "n": idx})
             if c.get("kind") == "totals":
                 # 할 일이 아니라 보기 전용 캐릭터: 평가액 기록의 마지막 줄과 그 직전 줄을 보여준다.
                 rows = _read_totals(c.get("totals"))
@@ -422,8 +424,21 @@ def load_local_checks(out):
                 todo["total"] += 1
                 todo["done"] += 1 if did else 0
                 todo["late"] += 1 if today == "late" else 0
-            out["agents"][str(c["id"])] = {"state": state, "doing": doing[:320], "updatedAt": updated,
-                                           "done": None, "unit": None, "pc": "company", "links": links, "today": today}
+            new = {"state": state, "doing": doing[:320], "updatedAt": updated,
+                   "done": None, "unit": None, "pc": "company", "links": links, "today": today}
+            old = out["agents"].get(str(c["id"])) if str(c["id"]) in seen else None
+            if old:
+                # 한 캐릭터가 맡은 작업이 여럿: 하나라도 안 됐으면 '확인 필요', 설명은 작업마다 한 줄.
+                rank = {"none": 0, "done": 1, "pending": 2, "late": 3}
+                if STATE_RANK[old["state"]] > STATE_RANK[state]:
+                    new["state"] = old["state"]
+                new["doing"] = old["doing"] + "\n" + new["doing"]
+                new["links"] = old["links"] + links
+                if rank[old["today"]] > rank[today]:
+                    new["today"] = old["today"]
+                new["updatedAt"] = max(str(old["updatedAt"] or ""), str(updated or "")) or None
+            seen.add(str(c["id"]))
+            out["agents"][str(c["id"])] = new
         except Exception:
             continue
 
@@ -484,6 +499,83 @@ def load_external(out):
         c.update({"at": time.time(), "url": url, "info": info, "agents": agents})
     out["pcs"][pc] = c["info"]
     out["agents"].update(c["agents"])
+
+
+_SIG = {"at": 0.0, "busy": False, "res": None}
+
+
+def _fetch_signals(sig):
+    """웹앱에 물어 슈퍼트렌드 전환(BUY/SELL) 종목만 뽑는다. 평단·현재가 같은 나머지 값은 버린다."""
+    import time
+    import urllib.request
+    import uuid
+    try:
+        url = str(sig.get("url") or "")
+        if not url.startswith("https://script.google.com/"):
+            raise ValueError("script.google.com 주소만 허용")
+        try:
+            with open(str(sig.get("tokenFile") or ""), encoding="utf-8-sig") as f:
+                token = f.read().strip()
+        except OSError:
+            token = ""
+        if not token:
+            _SIG["res"] = {"last": "매매 신호(슈퍼트렌드 전환): 토큰 파일이 없어 읽지 않음", "lastLines": []}
+            return
+        nonce = uuid.uuid4().hex
+        req = urllib.request.Request(url, data=json.dumps({"token": token, "nonce": nonce}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "User-Agent": "qa-office"})
+        with urllib.request.urlopen(req, timeout=45) as r:
+            raw = r.read(2000001)
+        if len(raw) > 2000000:
+            raise ValueError("응답이 너무 큼")
+        data = json.loads(raw.decode("utf-8-sig"))
+        if data.get("ok") is False:
+            raise ValueError("웹앱이 거절: %s" % str(data.get("error"))[:40])
+        if data.get("nonce") != nonce:
+            raise ValueError("응답 확인값이 다름")
+        lines, counts = [], []
+        for label, key, day in (("일봉", "stDaily", "date"), ("주봉", "stTurn", "week")):
+            for side in ("BUY", "SELL"):
+                items = [x for x in data.get(key) or [] if isinstance(x, dict) and x.get("signal") == side]
+                counts.append("%s %s %d" % (label, side, len(items)))
+                if items:
+                    names = ["%s(%s)" % (str(x.get("name") or x.get("code") or "?")[:20], str(x.get(day) or "")[5:10]) for x in items[:8]]
+                    lines.append("%s %s: %s%s" % (label, side, ", ".join(names), " 외 %d" % (len(items) - 8) if len(items) > 8 else ""))
+        _SIG["res"] = {"last": "슈퍼트렌드 전환 (%s 확인, 시트 계산값) · %s" % (time.strftime("%H:%M"), " · ".join(counts)),
+                       "lastLines": lines}
+    except Exception as e:
+        old = _SIG.get("res") or {}
+        why = ("%s: %s" % (type(e).__name__, e))[:120]
+        if getattr(e, "code", None) in (401, 403):
+            why = "웹앱이 구글 로그인을 요구함. 배포의 액세스 권한이 '모든 사용자'가 아니면 이 PC에서는 못 읽습니다"
+        _SIG["res"] = {"last": "매매 신호를 읽지 못함 (%s) %s" % (time.strftime("%H:%M"), why),
+                       "lastLines": old.get("lastLines") or []}
+    finally:
+        _SIG["at"] = time.time()
+        _SIG["busy"] = False
+
+
+def load_signals(out):
+    """office_config.json 의 signals 가 있으면 그 캐릭터에 BUY/SELL 요약을 붙인다.
+
+    웹앱 응답이 느려서(수 초) 화면 요청을 막지 않도록 뒤에서 읽고, 여기서는 마지막으로 읽은 값만 붙인다.
+    """
+    import threading
+    import time
+    try:
+        sig = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("signals") or {}
+    except Exception:
+        return
+    a = out["agents"].get(str(sig.get("agent")))
+    if not sig.get("enabled") or not sig.get("url") or a is None:
+        return
+    every = max(5, float(sig.get("minutes") or 30)) * 60
+    if not _SIG["busy"] and time.time() - _SIG["at"] > every:
+        _SIG["busy"] = True
+        threading.Thread(target=_fetch_signals, args=(sig,), daemon=True).start()
+    if _SIG["res"]:
+        a["last"] = _SIG["res"]["last"][:300]
+        a["lastLines"] = [str(x)[:200] for x in _SIG["res"]["lastLines"][:8]]
 
 
 # ---------------------------------------------------------------- 동작
@@ -639,8 +731,10 @@ def act_open_local(body):
     if sys.platform != "win32":
         raise Refused("폴더 열기는 윈도우에서만 됩니다.")
     conf = json.loads(read_text(os.path.join(HERE, "office_config.json")))
-    for c in conf.get("localChecks") or []:
+    for idx, c in enumerate(conf.get("localChecks") or []):
         if str(c.get("id")) != str(body.get("id")) or not c.get("path"):
+            continue
+        if body.get("n") is not None and body.get("n") != idx:
             continue
         now = _dt.datetime.now()
         for back in range(0, 15):  # 가장 최근에 만들어진 날짜의 것을 연다
