@@ -400,6 +400,11 @@ def load_local_checks(out):
             else:
                 state, doing = "확인 필요", "%s 분이 없습니다. %s 까지 만들어져야 합니다." % (target.isoformat(), c.get("due"))
                 updated = now.astimezone().isoformat(timespec="seconds")
+            if state == "확인 필요" and totals:
+                # 오늘 것이 안 됐어도 마지막으로 남은 평가액 기록과 그 직전 대비는 보여준다.
+                last = totals[-1]
+                doing += " · 마지막 기록 %s (시트 기준일 %s) · %s" % (
+                    last[4][5:16], last[1], _totals_diff(totals, last[0], bool(c.get("showAmount", True))))
             if c.get("totals") and not (totals and totals[0][0] <= target.isoformat()):
                 # 평가액 기록이 아직 이 날짜까지 쌓이지 않았다. 왜 차이가 안 보이는지 화면에 적는다.
                 doing += " · 전일 대비는 아직 없음: 평가액 기록이 %s" % (
@@ -417,7 +422,7 @@ def load_local_checks(out):
                 todo["total"] += 1
                 todo["done"] += 1 if did else 0
                 todo["late"] += 1 if today == "late" else 0
-            out["agents"][str(c["id"])] = {"state": state, "doing": doing[:200], "updatedAt": updated,
+            out["agents"][str(c["id"])] = {"state": state, "doing": doing[:320], "updatedAt": updated,
                                            "done": None, "unit": None, "pc": "company", "links": links, "today": today}
         except Exception:
             continue

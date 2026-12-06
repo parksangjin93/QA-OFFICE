@@ -5,7 +5,7 @@
     {"x": 20, "y": 20, "w": 560, "h": 300, "fill": "#f7f3ea", "border": "#8a8172", "title": "회사 PC · 증빙·게시와 예약 작업", "note": "1 + 5"},
     {"x": 600, "y": 20, "w": 580, "h": 300, "fill": "#eef3fb", "border": "#6f7d93", "title": "회사 PC · 제품 검증 (제품 설정)", "note": "8"},
     {"x": 20, "y": 340, "w": 380, "h": 200, "fill": "#e8ecef", "border": "#55606b", "title": "랙 PC · 하네스 분석 (대상)", "note": "3"},
-    {"x": 410, "y": 340, "w": 370, "h": 200, "fill": "#f4eef7", "border": "#8a6f9a", "title": "개인 (직무 외) · 예약 작업", "note": "4", "group": "personal", "confine": true},
+    {"x": 410, "y": 340, "w": 370, "h": 200, "fill": "#f4eef7", "border": "#8a6f9a", "title": "개인 (직무 외) · 예약 작업", "note": "3", "group": "personal", "confine": true},
     {"x": 800, "y": 340, "w": 380, "h": 360, "fill": "#f3efe2", "border": "#8a7a56", "title": "휴게실", "note": "대기 중"},
     {"x": 20, "y": 560, "w": 760, "h": 140, "fill": "#ece6da", "border": "#9a9080", "title": "복도", "note": ""}
   ],
@@ -34,17 +34,14 @@
     {"id": "xvdh", "name": "XVD302 하네스", "group": "rack", "color": "#0b7285", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
     {"id": "xvmh", "name": "XVM508 하네스", "group": "rack", "color": "#5f3dc4", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
     {"id": "p_csv", "name": "CSV 수집", "group": "personal", "color": "#74b816", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
-    {"id": "p_sheet", "name": "시트 갱신", "group": "personal", "color": "#ae3ec9", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
-    {"id": "p_week", "name": "주봉 데이터", "group": "personal", "color": "#37b24d", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"},
-    {"id": "p_asset", "name": "자산관리", "group": "personal", "color": "#e67700", "hat": "Crown", "place": "회사 PC · 보기 전용 (포트폴리오 시트)"}
+    {"id": "p_sheet", "name": "자산관리", "group": "personal", "color": "#e67700", "hat": "Crown", "place": "회사 PC · 개인 예약 작업 (시트 갱신 + 평가액 비교)"},
+    {"id": "p_week", "name": "주봉 데이터", "group": "personal", "color": "#37b24d", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업"}
   ],
   "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv"},
   "external": {"_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.", "url": "", "group": "personal", "showDoing": false},
   "localChecks": [
     {"id": "p_csv", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\일별_{date}\\시트입력_{date}.json", "days": [0, 1, 2, 3, 4], "due": "07:20", "note": "평일 07:00 시세 받기", "links": [{"label": "일봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071102"}]},
-    {"id": "p_sheet", "path": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\sheet_backup\\{date}", "days": [0, 1, 2, 3, 4], "due": "08:10", "note": "평일 07:45 시트 반영", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "links": [{"label": "요약대시보드 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=2137730434"}]},
-    {"id": "p_week", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\주간_{date}", "days": [0], "due": "10:30", "note": "월요일 10:00 주간 점검", "links": [{"label": "주봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071028"}]},
-    {"id": "p_asset", "kind": "totals", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "todo": false,
-     "links": [{"label": "포트폴리오 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=218607770"}, {"label": "자산 대시보드", "url": "https://claude.ai/artifact/Rj2epL1PMyZaqHXXZSZpha"}]}
+    {"id": "p_sheet", "path": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\sheet_backup\\{date}", "days": [0, 1, 2, 3, 4], "due": "08:10", "note": "평일 07:45 시트 반영", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "links": [{"label": "요약대시보드 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=2137730434"}, {"label": "포트폴리오 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=218607770"}, {"label": "자산 대시보드", "url": "https://claude.ai/artifact/Rj2epL1PMyZaqHXXZSZpha"}]},
+    {"id": "p_week", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\주간_{date}", "days": [0], "due": "10:30", "note": "월요일 10:00 주간 점검", "links": [{"label": "주봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071028"}]}
   ]
 }
