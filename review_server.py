@@ -220,6 +220,7 @@ def load_status():
     load_external(out)
     load_local_checks(out)
     load_signals(out)
+    load_jira(out)
     load_pipeline(out)
     # 증빙·게시 아바타는 검토함에서 바로 알 수 있다.
     try:
@@ -276,7 +277,16 @@ def load_pipeline(out):
         mapping = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("pipeline") or {}
     except Exception:
         mapping = {}
+    watched = {}  # config -> 감시 중인 브랜치
+    try:
+        for t in json.loads(read_text(os.path.join(HERE, "watch_targets.json"))).get("targets") or []:
+            if t.get("enabled", True):
+                watched.setdefault(str(t.get("config") or ""), []).append(str(t.get("branch")))
+    except Exception:
+        pass
     for config, agent_id in mapping.items():
+        if str(config).startswith("_"):
+            continue  # 설명용 키
         jobs = per.get(config) or []
         open_jobs = [j for j in jobs if j[0] != "끝남"]
         parts = []
@@ -291,6 +301,10 @@ def load_pipeline(out):
         else:
             state = "대기"
         doing = " · ".join(parts) if parts else "기다리는 작업 없음 (끝난 작업 %d건)" % len(jobs)
+        if watched.get(config):
+            doing += " · 감시 브랜치 " + ", ".join(watched[config][:4])
+        else:
+            doing += " · 감시 중인 브랜치 없음"
         out["agents"][str(agent_id)] = {"state": state, "doing": doing[:200], "updatedAt": now_iso(),
                                         "done": None, "unit": None, "pc": "company"}
 
@@ -581,6 +595,95 @@ def load_signals(out):
         a["lastLines"] = [str(x)[:200] for x in _SIG["res"]["lastLines"][:8]]
         if _SIG["res"].get("bubble"):
             a["bubble"] = str(_SIG["res"]["bubble"])[:24]
+
+
+_JIRA = {"at": 0.0, "busy": False, "res": {}}
+
+
+def _fetch_jira(checks):
+    """Jira 검색(읽기)으로 캐릭터별 건수와 목록을 만든다. Jira 에 쓰는 호출은 없다."""
+    import base64
+    import time
+    import urllib.parse
+    import urllib.request
+    res = {}
+    try:
+        cfg = json.loads(read_text(JIRA_CONFIG))
+        base = str(cfg["baseUrl"]).rstrip("/")
+        if not base.startswith("https://"):
+            raise ValueError("Jira 주소가 https 가 아님")
+        auth = base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode("utf-8")).decode("ascii")
+    except Exception as e:
+        cfg, base, auth = None, "", ""
+        setup_error = "Jira 설정을 읽지 못함 (%s)" % type(e).__name__
+    for c in checks:
+        agent = str(c.get("agent") or "")
+        if not agent:
+            continue
+        label = str(c.get("label") or "Jira")[:40]
+        try:
+            if cfg is None:
+                raise ValueError(setup_error)
+            jql, skip, since = str(c.get("jql") or ""), set(), ""
+            if c.get("seenFile"):
+                seen = json.loads(read_text(str(c["seenFile"])))
+                skip = set((seen.get("checked") or {}).keys())
+                since = str(seen.get("baselineAt") or "")
+                jql = jql.replace("{baseline}", since[:16].replace("-", "/").replace("T", " "))
+            if not jql or "{baseline}" in jql:
+                raise ValueError("검색식이 비어 있음")
+            body = json.dumps({"jql": jql, "fields": ["summary", "status"], "maxResults": 100}).encode("utf-8")
+            req = urllib.request.Request(base + "/rest/api/3/search/jql", data=body, headers={
+                "Authorization": "Basic " + auth, "Accept": "application/json", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            issues = [i for i in data.get("issues") or [] if i.get("key") not in skip]
+            more = "+" if data.get("nextPageToken") else ""
+            keys = [str(i.get("key")) for i in issues]
+            doing = "%s %d%s건" % (label, len(issues), more)
+            if keys:
+                doing += ": " + ", ".join(keys[:4]) + (" 외" if len(keys) > 4 else "")
+            if since:
+                doing += " (%s 이후 등록분, 확인 기록 %d건 제외)" % (since[:10], len(skip))
+            res[agent] = {
+                "state": "대기", "doing": doing, "last": "%s Jira 확인 (읽기만 함)" % time.strftime("%H:%M"),
+                "lastLines": ["%s  %s" % (i.get("key"), str((i.get("fields") or {}).get("summary") or "")[:80]) for i in issues[:8]],
+                "links": [{"label": "Jira 에서 보기", "url": base + "/issues/?jql=" + urllib.parse.quote(jql)}]}
+        except Exception as e:
+            old = (_JIRA.get("res") or {}).get(agent) or {}
+            why = ("%s: %s" % (type(e).__name__, e))[:120]
+            res[agent] = {"state": "확인 필요", "doing": "%s: Jira 를 읽지 못함 (%s) %s" % (label, time.strftime("%H:%M"), why),
+                          "last": old.get("last") or "", "lastLines": old.get("lastLines") or [], "links": old.get("links") or []}
+    _JIRA["res"] = res
+    _JIRA["at"] = time.time()
+    _JIRA["busy"] = False
+
+
+def load_jira(out):
+    """office_config.json 의 jira.checks 를 뒤에서 주기적으로 읽어 캐릭터에 붙인다."""
+    import threading
+    import time
+    try:
+        conf = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("jira") or {}
+    except Exception:
+        return
+    checks = [c for c in conf.get("checks") or [] if isinstance(c, dict)]
+    if not conf.get("enabled") or not checks:
+        return
+    every = max(5, float(conf.get("minutes") or 10)) * 60
+    if not _JIRA["busy"] and time.time() - _JIRA["at"] > every:
+        _JIRA["busy"] = True
+        threading.Thread(target=_fetch_jira, args=(checks,), daemon=True).start()
+    for c in checks:
+        r = (_JIRA["res"] or {}).get(str(c.get("agent")))
+        if r is None:
+            r = {"state": "대기", "doing": "%s: Jira 확인 중" % str(c.get("label") or "Jira")[:40], "links": []}
+        a = {"state": r["state"], "doing": r["doing"][:320], "updatedAt": now_iso(), "done": None, "unit": None,
+             "pc": "company", "links": r.get("links") or []}
+        if r.get("last"):
+            a["last"] = r["last"][:300]
+            a["lastLines"] = [str(x)[:200] for x in (r.get("lastLines") or [])[:8]]
+        out["agents"][str(c.get("agent"))] = a
 
 
 # ---------------------------------------------------------------- 동작

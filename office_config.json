@@ -36,8 +36,14 @@
     {"id": "p_csv", "name": "데이터 수집", "group": "personal", "color": "#74b816", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업 (일봉 CSV + 주봉 데이터)"},
     {"id": "p_sheet", "name": "자산관리", "group": "personal", "color": "#e67700", "hat": "Crown", "place": "회사 PC · 개인 예약 작업 (시트 갱신 + 평가액 비교)"}
   ],
-  "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv"},
+  "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv", "XVD302": "xvdv", "XVM": "xvmv", "IX": "ix", "KP2": "kp2"},
   "external": {"_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.", "url": "", "group": "personal", "showDoing": false},
+  "jira": {"_comment": "Jira 를 읽기만 해서 캐릭터에 건수를 붙인다(쓰지 않는다). 로그인 정보는 tc-review 스킬 설정을 쓴다. seenFile 이 있으면 그 파일의 baselineAt 이후 등록분 중 checked 에 없는 것만 센다.",
+    "enabled": true, "minutes": 10,
+    "checks": [
+      {"agent": "jira", "label": "내 담당 검토 일감", "jql": "assignee = currentUser() AND status = \"검토\" ORDER BY updated DESC"},
+      {"agent": "defect", "label": "1차 확인 기록이 없는 신규 결함", "jql": "project in (IX, CRX3212, TRX, XVM, XVD302) AND issuetype = Bug AND created > \"{baseline}\" ORDER BY created DESC", "seenFile": "C:\\Users\\psj\\.claude\\skills\\defect-triage\\state\\triage-seen.json"}
+    ]},
   "signals": {"_comment": "자산 시트 웹앱이 계산한 슈퍼트렌드 전환(BUY/SELL)을 agent 캐릭터에 붙인다. 토큰은 tokenFile 에 한 줄로 직접 넣는다(이 설정 파일에는 적지 않는다). 화면에만 쓰고 공유 폴더에는 저장하지 않는다.",
     "enabled": true, "agent": "p_sheet", "url": "https://script.google.com/macros/s/AKfycbyCrvgMw_Q6u8DS8UkFppfBta_5NsTVEa5gHL1-kh0v2hPbsb38eUo6gDxew-0EDpLU/exec",
     "tokenFile": "C:\\Users\\psj\\Desktop\\각\\위젯\\widget_token.txt", "minutes": 30},

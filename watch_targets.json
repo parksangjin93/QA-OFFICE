@@ -1,12 +1,11 @@
 {
+  "_comment": "enabled 가 true 인 브랜치에 새 푸시가 오면 리뷰·TC 작업이 자동으로 만들어진다(Claude 사용량이 든다). watch 가 commits 면 빌드 파이프라인 대신 브랜치 끝 커밋을 본다.",
   "jiraProjects": ["IX", "CRX3212", "TRX", "XVM", "XVD302", "PNX"],
   "targets": [
-    {
-      "branch": "crx_1.3.x",
-      "project": "fw/dvrs/crx3212",
-      "products": ["CRX3212", "TRX3208", "VMC8PRO"],
-      "config": "CRX",
-      "enabled": true
-    }
+    {"branch": "crx_1.3.x", "project": "fw/dvrs/crx3212", "products": ["CRX3212", "TRX3208", "VMC8PRO"], "config": "CRX", "enabled": true},
+    {"branch": "xvd302_xt_dev", "project": "fw/dashcams/mcst", "products": ["XVD-302", "XVD-302X"], "config": "XVD302", "enabled": true},
+    {"branch": "ithaca_2.0.x", "project": "fw/dashcams/mcst", "products": ["IX3000"], "config": "IX", "enabled": true},
+    {"branch": "phoenix_1.4.x", "project": "fw/dashcams/kp2", "products": ["KP2"], "config": "KP2", "enabled": true},
+    {"branch": "xvm508_1.1.x", "project": "fw/dvrs/crx3212", "products": ["XVM508"], "config": "XVM", "enabled": true, "watch": "commits"}
   ]
 }

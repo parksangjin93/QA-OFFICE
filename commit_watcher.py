@@ -98,7 +98,8 @@ def build_jobs(gl, pid, target, pipe, prev_sha, projects):
             "author": c.get("author_name"), "date": c.get("committed_date"), "issueKeys": keys,
         })
     builds = []
-    for j in gl.get("/projects/%s/pipelines/%s/jobs" % (pid, pipe["id"]), per_page=50):
+    # 파이프라인이 없는 브랜치(watch: commits)는 빌드 목록이 없다.
+    for j in (gl.get("/projects/%s/pipelines/%s/jobs" % (pid, pipe["id"]), per_page=50) if pipe["id"] else []):
         arts = [a for a in j.get("artifacts", []) if a.get("file_type") == "archive"]
         if "build" not in j["name"]:
             continue
@@ -139,6 +140,33 @@ def build_jobs(gl, pid, target, pipe, prev_sha, projects):
     return jobs
 
 
+def watch_commits(gl, pid, t, state, projects, args, queue_dir):
+    """빌드 파이프라인이 없는 브랜치용(watch: commits). 브랜치 끝 커밋이 바뀌면 작업을 만든다."""
+    br = gl.get("/projects/%s/repository/branches/%s" % (pid, urllib.parse.quote(t["branch"], safe="")))
+    head = br["commit"]["id"]
+    st = state.get(t["branch"])
+    if st is None:
+        state[t["branch"]] = {"lastPipelineId": 0, "lastSha": head}
+        log("[%s] 처음 실행(커밋 감시). 기준점 = %s" % (t["branch"], head[:8]))
+        return 0
+    if head == st["lastSha"]:
+        return 0
+    made = 0
+    pipe = {"id": 0, "sha": head, "status": "없음", "web_url": None}
+    for job in build_jobs(gl, pid, t, pipe, st["lastSha"], projects):
+        log("[%s] 커밋 %s  일감 %s  커밋 %d개  관련 %s  -> %s" % (
+            t["branch"], job["sha"][:8], job["issueKey"] or "없음", len(job["commits"]),
+            ",".join(job["relatedKeys"]) or "-", job["mode"]))
+        if args.verbose:
+            log(json.dumps(job, ensure_ascii=False, indent=2))
+        if not args.dry_run:
+            os.makedirs(queue_dir, exist_ok=True)
+            write_json_atomic(os.path.join(queue_dir, job["id"] + ".json"), job)
+        made += 1
+    state[t["branch"]] = {"lastPipelineId": 0, "lastSha": head}
+    return made
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=DEFAULT_ROOT)
@@ -167,6 +195,9 @@ def main():
         if not t.get("enabled", True):
             continue
         pid = urllib.parse.quote(t["project"], safe="")
+        if t.get("watch") == "commits":
+            made += watch_commits(gl, pid, t, state, projects, args, queue_dir)
+            continue
         pipes = gl.get("/projects/%s/pipelines" % pid, ref=t["branch"], source="push", per_page=30)
         pipes.sort(key=lambda p: p["id"])
         st = state.get(t["branch"])
