@@ -259,11 +259,48 @@ def _job_stage(job):
     return "끝남"
 
 
+def _job_row(job):
+    """일감별 현황판 한 줄. 단계마다 지금 상태와, 검증은 결과 건수까지."""
+    steps = job.get("steps") or {}
+    draft = None
+    if job.get("draftDir"):
+        try:
+            draft = read_meta(draft_path(job["draftDir"])).get("state") or "?"
+        except Exception:
+            draft = "보관됨"
+    if job.get("state") == "확인 필요" or steps.get("review") == "실패":
+        now = "확인 필요"
+    elif steps.get("review") in ("대기", "진행 중"):
+        now = "리뷰 " + steps.get("review")
+    elif steps.get("tc") != "완료":
+        now = "끝남 (리뷰만)"
+    elif steps.get("verify1") != "완료":
+        now = "검증1 " + str(steps.get("verify1") or "대기")
+    elif steps.get("verify2") != "완료":
+        now = "검증2 " + str(steps.get("verify2") or "대기")
+    elif not draft:
+        now = "직접 시험·초안 대기"
+    else:
+        now = {"검토 대기": "초안 검토 대기", "보류": "초안 보류", "승인": "Jira 게시 대기",
+               "게시 완료": "끝남", "보관됨": "끝남"}.get(draft, "초안 " + draft)
+
+    def ver(key):
+        v = job.get(key) or {}
+        return {"by": v.get("by"), "at": v.get("at"), "fw": v.get("fw"), "counts": v.get("counts") or {},
+                "total": v.get("total")} if v else None
+    return {"id": job.get("id"), "issueKey": job.get("issueKey"), "config": job.get("config"),
+            "products": job.get("products") or [], "branch": job.get("branch"), "sha": str(job.get("sha") or "")[:8],
+            "createdAt": job.get("createdAt"), "mode": job.get("mode"),
+            "steps": dict((k, steps.get(k)) for k in ("review", "tc", "verify1", "verify2")),
+            "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now}
+
+
 def load_pipeline(out):
     """queue\\*.json 을 읽어 단계별 대기 건수를 세고, 제품 캐릭터(office_config.json 의 pipeline)에 붙인다."""
     import glob
     counts = dict((k, 0) for k in PIPE_STAGES)
     per = {}
+    rows = []
     for path in glob.glob(os.path.join(BASE, "queue", "*.json")):
         try:
             job = json.loads(read_text(path))
@@ -272,7 +309,13 @@ def load_pipeline(out):
             continue
         counts[stage] += 1
         per.setdefault(str(job.get("config") or ""), []).append((stage, job.get("issueKey") or "일감 없음"))
+        try:
+            rows.append(_job_row(job))
+        except Exception:
+            pass
     out["pipeline"] = counts
+    rows.sort(key=lambda r: str(r.get("createdAt") or ""), reverse=True)
+    out["jobs"] = rows[:40]
     try:
         mapping = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("pipeline") or {}
     except Exception:

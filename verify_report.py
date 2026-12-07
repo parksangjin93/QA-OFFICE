@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""기기 검증 결과 기록 도구 (랙 PC 에서 쓴다).
+
+검토함 queue 의 작업에 검증1(기기 검증)·검증2(검증1 을 반박하는 검토) 결과를 적는다.
+장비를 직접 다루지 않는다. 시험은 랙 PC 세션이 하고, 이 도구는 결과를 정해진 형식으로 남기기만 한다.
+Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 queue\\<작업>.json 과 work\\<작업>\\ 뿐이다.
+
+    python verify_report.py --list
+        검증을 기다리는 작업 목록. TC 파일 위치도 같이 나온다.
+    python verify_report.py --job <작업 id> --step verify1 --start --by rack-A
+        시작 표시(현황판에 '진행 중'으로 보인다).
+    python verify_report.py --job <작업 id> --step verify1 --result 결과.json
+        결과 기록. 형식이 틀리면 아무것도 쓰지 않고 이유를 알려준다.
+
+결과.json 형식:
+    {
+      "by": "rack-A",                       누가 했는지. 검증2 는 검증1 과 다른 이름이어야 한다.
+      "fw": "1.3.0.RC11",                   시험한 펌웨어(검증1 은 필수)
+      "summary": "한두 줄 요약",
+      "cases": [
+        {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "note": ""}
+      ]
+    }
+  검증1 outcome: 통과 / 실패 / 미실행      (미실행은 note 에 이유. 예: 에이징 중, 수동 TC, 카메라 필요)
+  검증2 outcome: 동의 / 반박 / 근거 부족   (반박·근거 부족은 note 에 이유. 다시 돌렸으면 evidence 에 새 로그)
+  통과·실패·반박은 evidence 가 있어야 한다. tc.md 에 없는 번호는 받지 않는다.
+  검증1 은 tc.md 의 모든 TC 를 다뤄야 한다(안 돌린 것은 미실행으로 적는다).
+
+파이썬 표준 라이브러리만 쓴다.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+
+DEFAULT_BASE = r"\\fs2\TEAM_ds1\FW팀\박상진\검토함"
+KST = timezone(timedelta(hours=9))
+OUTCOMES = {"verify1": ("통과", "실패", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
+NEED_EVIDENCE = ("통과", "실패", "반박")
+NEED_NOTE = ("미실행", "반박", "근거 부족")
+LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
+
+
+def now_iso():
+    return datetime.now(KST).replace(microsecond=0).isoformat()
+
+
+def load_json(path):
+    with open(path, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def write_text_atomic(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def write_json_atomic(path, data):
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def tc_numbers(work):
+    """tc.md 표의 TC 번호를 순서대로."""
+    out = []
+    with open(os.path.join(work, "tc.md"), encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"^\|\s*(TC-\d+)\s*\|", line.strip())
+            if m and m.group(1) not in out:
+                out.append(m.group(1))
+    return out
+
+
+def check(step, res, numbers, job):
+    """결과 파일이 형식에 맞는지 본다. 틀린 점을 전부 모아 돌려준다."""
+    errs = []
+    if not isinstance(res, dict):
+        return ["결과 파일의 최상위가 객체({...})가 아닙니다"]
+    by = str(res.get("by") or "").strip()
+    if not by:
+        errs.append("by(누가 했는지)가 비어 있습니다")
+    if step == "verify1" and not str(res.get("fw") or "").strip():
+        errs.append("fw(시험한 펌웨어 버전)가 비어 있습니다")
+    if step == "verify2":
+        v1 = job.get("verify1") or {}
+        if (job.get("steps") or {}).get("verify1") != "완료":
+            errs.append("검증1 이 아직 끝나지 않았습니다. 검증2 는 검증1 결과를 보고 합니다")
+        elif by and by == v1.get("by"):
+            errs.append("검증2 는 검증1 을 한 쪽(%s)과 다른 세션이 해야 합니다" % by)
+    cases = res.get("cases")
+    if not isinstance(cases, list) or not cases:
+        return errs + ["cases 가 비어 있습니다"]
+    seen = []
+    for i, c in enumerate(cases):
+        if not isinstance(c, dict):
+            errs.append("cases[%d] 가 객체가 아닙니다" % i)
+            continue
+        no, oc = str(c.get("no") or ""), str(c.get("outcome") or "")
+        if no not in numbers:
+            errs.append("%s: tc.md 에 없는 번호입니다" % (no or "cases[%d]" % i))
+            continue
+        if no in seen:
+            errs.append("%s: 두 번 나옵니다" % no)
+        seen.append(no)
+        if oc not in OUTCOMES[step]:
+            errs.append("%s: outcome 은 %s 중 하나여야 합니다 (받은 값: %s)" % (no, " / ".join(OUTCOMES[step]), oc or "없음"))
+            continue
+        if oc in NEED_EVIDENCE and not str(c.get("evidence") or "").strip():
+            errs.append("%s: %s 인데 evidence(로그 근거)가 없습니다" % (no, oc))
+        if oc in NEED_NOTE and not str(c.get("note") or "").strip():
+            errs.append("%s: %s 인데 note(이유)가 없습니다" % (no, oc))
+    if step == "verify1":
+        missing = [n for n in numbers if n not in seen]
+        if missing:
+            errs.append("빠진 TC %d개: %s%s (안 돌린 것은 미실행으로 적습니다)" % (
+                len(missing), ", ".join(missing[:8]), " 외" if len(missing) > 8 else ""))
+    return errs
+
+
+def cell(text):
+    return str(text or "").replace("|", "\\|").replace("\r", "").replace("\n", "<br>")
+
+
+def to_markdown(step, job, res, counts, at):
+    lines = ["<!-- %s / %s / %s / %s -->" % (job.get("issueKey") or "일감 없음", LABEL[step], res["by"], at), "",
+             "# %s — %s" % (job.get("issueKey") or job["id"], LABEL[step]), "",
+             "- 실행: %s" % res["by"]]
+    if res.get("fw"):
+        lines.append("- 펌웨어: %s" % res["fw"])
+    lines.append("- 결과: " + " · ".join("%s %d" % (k, counts.get(k, 0)) for k in OUTCOMES[step]))
+    if res.get("summary"):
+        lines += ["", str(res["summary"]).strip()]
+    lines += ["", "| 번호 | 결과 | 근거 | 비고 |", "|---|---|---|---|"]
+    for c in res["cases"]:
+        lines.append("| %s | %s | %s | %s |" % (c["no"], c["outcome"], cell(c.get("evidence")), cell(c.get("note"))))
+    return "\n".join(lines) + "\n"
+
+
+def cmd_list(base):
+    rows = []
+    for path in sorted(glob.glob(os.path.join(base, "queue", "*.json"))):
+        try:
+            job = load_json(path)
+        except (OSError, ValueError):
+            continue
+        st = job.get("steps") or {}
+        if st.get("tc") != "완료":
+            continue
+        if st.get("verify1") != "완료":
+            todo = "verify1"
+        elif st.get("verify2") != "완료":
+            todo = "verify2"
+        else:
+            continue
+        work = os.path.join(base, "work", str(job.get("id")))
+        rows.append({"job": job.get("id"), "issueKey": job.get("issueKey"), "products": job.get("products"),
+                     "branch": job.get("branch"), "sha": str(job.get("sha"))[:8], "todo": todo,
+                     "state": st.get(todo), "tc": os.path.join(work, "tc.md"),
+                     "review": os.path.join(work, "review.md"),
+                     "verify1": os.path.join(work, "verify1.md") if todo == "verify2" else None,
+                     "verify1By": (job.get("verify1") or {}).get("by")})
+    print(json.dumps(rows, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="기기 검증 결과 기록")
+    ap.add_argument("--base", default=os.environ.get("QA_REVIEW_BASE", DEFAULT_BASE), help="검토함 폴더")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--job")
+    ap.add_argument("--step", choices=["verify1", "verify2"])
+    ap.add_argument("--start", action="store_true")
+    ap.add_argument("--by", default="")
+    ap.add_argument("--result")
+    args = ap.parse_args()
+    base = args.base.rstrip("\\/")
+    if not os.path.isdir(os.path.join(base, "queue")):
+        print("검토함 폴더에 닿지 않습니다: " + base)
+        return 2
+    if args.list:
+        return cmd_list(base)
+    if not args.job or not args.step or not (args.start or args.result):
+        print("--job, --step 과 함께 --start 또는 --result 가 필요합니다. 목록은 --list")
+        return 2
+    if not re.match(r"^[A-Za-z0-9._-]+$", args.job):
+        print("작업 id 형식이 아닙니다")
+        return 2
+    job_path = os.path.join(base, "queue", args.job + ".json")
+    try:
+        job = load_json(job_path)
+    except FileNotFoundError:
+        print("그런 작업이 없습니다: " + args.job)
+        return 2
+    steps = job.setdefault("steps", {})
+    if steps.get("tc") != "완료":
+        print("이 작업은 TC 가 없습니다(리뷰만 하는 작업이거나 아직 리뷰 전). 검증 대상이 아닙니다")
+        return 2
+    work = os.path.join(base, "work", job["id"])
+
+    if args.start:
+        if not args.by.strip():
+            print("--start 에는 --by(누가 하는지)가 필요합니다")
+            return 2
+        if args.step == "verify2" and steps.get("verify1") != "완료":
+            print("검증1 이 아직 끝나지 않았습니다")
+            return 2
+        if args.step == "verify2" and args.by.strip() == (job.get("verify1") or {}).get("by"):
+            print("검증2 는 검증1 을 한 쪽과 다른 세션이 해야 합니다")
+            return 2
+        steps[args.step] = "진행 중"
+        job[args.step] = {"by": args.by.strip(), "startedAt": now_iso()}
+        write_json_atomic(job_path, job)
+        print("%s 시작 표시: %s" % (LABEL[args.step], job["id"]))
+        return 0
+
+    try:
+        res = load_json(args.result)
+        numbers = tc_numbers(work)
+    except (OSError, ValueError) as e:
+        print("파일을 읽지 못했습니다: %s" % e)
+        return 2
+    errs = check(args.step, res, numbers, job)
+    if errs:
+        print("기록하지 않았습니다. 고칠 점 %d개:" % len(errs))
+        for e in errs:
+            print(" - " + e)
+        return 1
+    res["by"] = str(res["by"]).strip()
+    counts = {}
+    for c in res["cases"]:
+        counts[c["outcome"]] = counts.get(c["outcome"], 0) + 1
+    at = now_iso()
+    write_json_atomic(os.path.join(work, args.step + ".json"), dict(res, at=at, jobId=job["id"]))
+    write_text_atomic(os.path.join(work, args.step + ".md"), to_markdown(args.step, job, res, counts, at))
+    started = (job.get(args.step) or {}).get("startedAt")
+    job[args.step] = {"by": res["by"], "at": at, "startedAt": started, "fw": res.get("fw"),
+                      "counts": counts, "total": len(numbers)}
+    steps[args.step] = "완료"
+    write_json_atomic(job_path, job)
+    print("%s 기록: %s  %s" % (LABEL[args.step], job["id"], " · ".join("%s %d" % (k, v) for k, v in counts.items())))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
