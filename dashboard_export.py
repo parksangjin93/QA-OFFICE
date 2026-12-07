@@ -28,6 +28,8 @@ OUT_FILE = os.path.join(OUT_DIR, "commit_tcs.json")
 BUILT = os.path.join(OUT_DIR, "built.json")  # 마지막으로 만든 파일에 들어간 작업 목록
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
 COLS = ["no", "kind", "pre", "steps", "expected", "how", "camera", "restore"]
+# 기대 결과를 로그/화면 판정으로 나누고 '검증1 대상' 열을 넣은 새 표(10칸)
+COLS10 = ["no", "kind", "pre", "steps", "expectedLog", "expectedView", "how", "camera", "verify1", "restore"]
 
 
 def load_json(path, default=None):
@@ -62,8 +64,16 @@ def parse_tc(text):
             cells = [clean(c) for c in CELL_SPLIT.split(s.strip("|"))]
             if not re.match(r"^TC-\d+", cells[0]):
                 continue  # 머리글, 구분선
+            if len(cells) == len(COLS10):
+                c = dict(zip(COLS10, cells))
+                # 대시보드 화면은 expected 한 칸을 그린다. 두 판정을 합쳐서 같이 넣어 둔다.
+                parts = [(label, c[k]) for label, k in (("로그", "expectedLog"), ("화면·사람", "expectedView"))
+                         if c[k] and c[k] != "없음"]
+                c["expected"] = chr(10).join("[%s] %s" % x for x in parts) or "없음"
+                cases.append(c)
+                continue
             if len(cells) != len(COLS):
-                raise ValueError("%s 행의 칸 수가 %d개입니다(8개여야 함)" % (cells[0], len(cells)))
+                raise ValueError("%s 행의 칸 수가 %d개입니다(8개 또는 10개여야 함)" % (cells[0], len(cells)))
             cases.append(dict(zip(COLS, cells)))
         elif s.startswith("## "):
             in_notes = True
