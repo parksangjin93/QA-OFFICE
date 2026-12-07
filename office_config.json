@@ -3,7 +3,7 @@
   "selected": "proof",
   "rooms": [
     {"x": 20, "y": 20, "w": 560, "h": 300, "fill": "#f7f3ea", "border": "#8a8172", "title": "회사 PC · 증빙·게시와 예약 작업", "note": "1 + 5"},
-    {"x": 600, "y": 20, "w": 580, "h": 300, "fill": "#eef3fb", "border": "#6f7d93", "title": "회사 PC · 제품 검증 (제품 설정)", "note": "8"},
+    {"x": 600, "y": 20, "w": 580, "h": 300, "fill": "#eef3fb", "border": "#6f7d93", "title": "회사 PC · 제품 검증 (제품 설정)", "note": "5"},
     {"x": 20, "y": 340, "w": 380, "h": 200, "fill": "#e8ecef", "border": "#55606b", "title": "랙 PC · 하네스 분석 (대상)", "note": "3"},
     {"x": 410, "y": 340, "w": 370, "h": 200, "fill": "#f4eef7", "border": "#8a6f9a", "title": "개인 (직무 외) · 예약 작업", "note": "2", "group": "personal", "confine": true},
     {"x": 800, "y": 340, "w": 380, "h": 360, "fill": "#f3efe2", "border": "#8a7a56", "title": "휴게실", "note": "대기 중"},
@@ -27,9 +27,6 @@
     {"id": "xvmv", "name": "XVM508", "group": "product", "color": "#5f3dc4", "hat": "Cap", "place": "회사 PC · 제품 설정"},
     {"id": "ix", "name": "IX3000", "group": "product", "color": "#2b8a3e", "hat": "Cap", "place": "회사 PC · 제품 설정"},
     {"id": "kp2", "name": "KP2", "group": "product", "color": "#e03131", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "mcst", "name": "MCST", "group": "product", "color": "#9c36b5", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "tx", "name": "TX4000", "group": "product", "color": "#f08c00", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "jb2", "name": "JB2", "group": "product", "color": "#495057", "hat": "Cap", "place": "회사 PC · 제품 설정"},
     {"id": "crxh", "name": "CRX 하네스", "group": "rack", "color": "#1864ab", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
     {"id": "xvdh", "name": "XVD302 하네스", "group": "rack", "color": "#0b7285", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
     {"id": "xvmh", "name": "XVM508 하네스", "group": "rack", "color": "#5f3dc4", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
