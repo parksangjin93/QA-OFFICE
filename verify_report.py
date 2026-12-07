@@ -41,6 +41,14 @@ KST = timezone(timedelta(hours=9))
 OUTCOMES = {"verify1": ("통과", "실패", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
 NEED_EVIDENCE = ("통과", "실패", "반박")
 NEED_NOTE = ("미실행", "반박", "근거 부족")
+# 머지 빌드 펌웨어가 떨어지는 곳. <여기>\\<일감 번호>\\<제품>_X<번호>.img 로 쌓인다(fota-portal 의 머지 빌드 설정과 같은 경로).
+FW_ROOTS = {
+    "CRX3212": r"\\fs2\PROJECT_ds1\202305_CHICAGOIII_CRX3212\400_FW\420_Release\423_MERGE",
+    "TRX3208": r"\\fs2\PROJECT_ds1\202501_CHICAGOIII_TRX3208\400_FW\420_Release\423_MERGE",
+    "VMC8PRO": r"\\fs2\PROJECT_ds1\202411_CHICAGOIII_VMC8Pro\400_FW\420_Release\423_MERGE",
+    "IX3000": r"\\fs2\PROJECT_ds1\202204_ITHACA\400_FW\420_Release\423_MERGE",
+    "KP2": r"\\fs2\PROJECT_ds1\202004_PHOENIX\400_FW\420_Release\423_MERGE",
+}
 LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
 
 
@@ -140,6 +148,40 @@ def to_markdown(step, job, res, counts, at):
     return "\n".join(lines) + "\n"
 
 
+def find_firmware(job):
+    """이 일감의 머지 빌드 펌웨어 파일을 찾는다. 찾기만 하고 장비에 올리지 않는다.
+
+    파일 이름만으로는 이 작업의 커밋으로 만든 빌드인지 알 수 없다. 만든 시각과 릴리즈 노트를 같이 돌려주니
+    올리기 전에 커밋(sha)과 맞는지 확인한다.
+    """
+    out = []
+    key = job.get("issueKey")
+    if not key:
+        return out
+    for product in job.get("products") or []:
+        root = FW_ROOTS.get(str(product))
+        if not root:
+            continue
+        folder = os.path.join(root, key)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if not (name.lower().endswith(".img") and name.upper().startswith(str(product).upper() + "_")):
+                continue
+            path = os.path.join(folder, name)
+            note = os.path.join(folder, name[:-4] + "_release_note.html")
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            out.append({"product": product, "file": path, "sizeMB": round(st.st_size / 1048576),
+                        "builtAt": datetime.fromtimestamp(st.st_mtime, KST).replace(microsecond=0).isoformat(),
+                        "releaseNote": note if os.path.exists(note) else None})
+    return out
+
+
 def cmd_list(base):
     rows = []
     for path in sorted(glob.glob(os.path.join(base, "queue", "*.json"))):
@@ -162,7 +204,9 @@ def cmd_list(base):
                      "state": st.get(todo), "tc": os.path.join(work, "tc.md"),
                      "review": os.path.join(work, "review.md"),
                      "verify1": os.path.join(work, "verify1.md") if todo == "verify2" else None,
-                     "verify1By": (job.get("verify1") or {}).get("by")})
+                     "verify1By": (job.get("verify1") or {}).get("by"),
+                     "commitDate": max([str(c.get("date") or "") for c in job.get("commits") or []] or [""]),
+                     "firmware": find_firmware(job)})
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0
 
