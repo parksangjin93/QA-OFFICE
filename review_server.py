@@ -315,7 +315,13 @@ def load_pipeline(out):
             pass
     out["pipeline"] = counts
     rows.sort(key=lambda r: str(r.get("createdAt") or ""), reverse=True)
-    out["jobs"] = rows[:40]
+    status = _issue_status([r["issueKey"] for r in rows if r.get("issueKey")])
+    for r in rows:
+        js = status.get(r.get("issueKey")) or {}
+        r["jiraStatus"] = js.get("status")
+        r["done"] = bool(js.get("done")) or str(r.get("now") or "").startswith("끝남")
+    # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
+    out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
     try:
         mapping = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("pipeline") or {}
     except Exception:
@@ -641,6 +647,53 @@ def load_signals(out):
 
 
 _JIRA = {"at": 0.0, "busy": False, "res": {}}
+_ISSUE = {"at": 0.0, "busy": False, "res": {}, "keys": ()}
+
+
+def _fetch_issue_status(keys):
+    """현황판 일감의 Jira 상태를 읽는다(검색 = 읽기). 실패하면 이전 값을 그대로 둔다."""
+    import base64
+    import time
+    import urllib.request
+    try:
+        cfg = json.loads(read_text(JIRA_CONFIG))
+        base = str(cfg["baseUrl"]).rstrip("/")
+        if not base.startswith("https://"):
+            raise ValueError("https 아님")
+        auth = base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode("utf-8")).decode("ascii")
+        res = {}
+        for i in range(0, len(keys), 50):
+            body = json.dumps({"jql": "key in (%s)" % ", ".join(keys[i:i + 50]), "fields": ["status"],
+                               "maxResults": 100}).encode("utf-8")
+            req = urllib.request.Request(base + "/rest/api/3/search/jql", data=body, headers={
+                "Authorization": "Basic " + auth, "Accept": "application/json", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            for it in data.get("issues") or []:
+                st = (it.get("fields") or {}).get("status") or {}
+                res[str(it.get("key"))] = {"status": str(st.get("name") or "")[:30],
+                                           "done": (st.get("statusCategory") or {}).get("key") == "done"}
+        _ISSUE["res"] = res
+    except Exception:
+        pass
+    _ISSUE["at"] = time.time()
+    _ISSUE["busy"] = False
+
+
+def _issue_status(keys):
+    """일감 번호 -> {status, done}. 뒤에서 10분마다 새로 읽고, 지금 가진 값을 바로 돌려준다."""
+    import re
+    import threading
+    import time
+    keys = tuple(sorted(set(k for k in keys if re.match(r"^[A-Z][A-Z0-9]+-\d+$", str(k)))))
+    try:
+        on = (json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("jira") or {}).get("enabled")
+    except Exception:
+        on = False
+    if on and keys and not _ISSUE["busy"] and (time.time() - _ISSUE["at"] > 600 or keys != _ISSUE["keys"]):
+        _ISSUE["busy"], _ISSUE["keys"] = True, keys
+        threading.Thread(target=_fetch_issue_status, args=(list(keys),), daemon=True).start()
+    return _ISSUE["res"] or {}
 
 
 def _fetch_jira(checks):

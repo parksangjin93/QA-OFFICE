@@ -67,7 +67,7 @@ h1,h2{margin:0}
   <section class="panel" style="margin:0 0 14px">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
-    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. Jira 에는 자동으로 쓰지 않습니다.</span>
+    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
   </section>
   <div class="panels">
     <section class="panel" style="flex:2 1 420px" aria-live="polite">
@@ -317,9 +317,21 @@ h1,h2{margin:0}
     chip.title = (v.by || '') + (v.fw ? ' · FW ' + v.fw : '') + (v.at ? ' · ' + String(v.at).slice(0, 16).replace('T', ' ') : '');
     return chip;
   }
-  function renderJobs(jobs) {
+  var showDone = false, lastJobs = [];
+  function renderJobs(all) {
+    lastJobs = all;
     var t = $('jobTable'); t.textContent = '';
-    $('jobNote').textContent = jobs.length ? jobs.length + '건' : '';
+    var doneN = all.filter(function (j) { return j.done; }).length;
+    var jobs = showDone ? all : all.filter(function (j) { return !j.done; });
+    var note = $('jobNote'); note.textContent = all.length ? '진행 ' + (all.length - doneN) + '건' : '';
+    if (doneN) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.textContent = showDone ? '끝난 일감 숨기기' : '끝난 일감 ' + doneN + '건 보기';
+      b.style.cssText = 'margin-left:8px;border:1px solid #d8d2c4;background:transparent;border-radius:8px;padding:2px 8px;font:inherit;cursor:pointer';
+      b.onclick = function () { showDone = !showDone; renderJobs(lastJobs); };
+      note.appendChild(b);
+    }
+    if (all.length && !jobs.length) { var e0 = document.createElement('caption'); e0.textContent = '진행 중인 일감이 없습니다.'; e0.style.cssText = 'text-align:left;color:#8a8172;padding:6px 0'; t.appendChild(e0); return; }
     if (!jobs.length) { var e = document.createElement('caption'); e.textContent = '아직 작업이 없습니다. 감시 중인 브랜치에 새 푸시가 오면 여기에 줄이 생깁니다.'; e.style.cssText = 'text-align:left;color:#8a8172;padding:6px 0'; t.appendChild(e); return; }
     var head = t.insertRow();
     ['일감', '제품', '커밋', '리뷰', 'TC', '검증1', '검증2', '초안', '지금 단계'].forEach(function (h) {
@@ -328,7 +340,12 @@ h1,h2{margin:0}
     jobs.forEach(function (j) {
       var r = t.insertRow(), s = j.steps || {};
       function td(node) { var c = r.insertCell(); c.style.cssText = 'padding:6px 8px;border-bottom:1px solid #ece6da;vertical-align:top'; if (typeof node === 'string') c.textContent = node; else c.appendChild(node); return c; }
-      if (j.issueKey) { var a = document.createElement('a'); a.textContent = j.issueKey; a.href = 'https://d-teg.atlassian.net/browse/' + encodeURIComponent(j.issueKey); a.target = '_blank'; a.rel = 'noopener'; td(a); }
+      if (j.done) r.style.opacity = '0.55';
+      if (j.issueKey) {
+        var a = document.createElement('a'); a.textContent = j.issueKey; a.href = 'https://d-teg.atlassian.net/browse/' + encodeURIComponent(j.issueKey); a.target = '_blank'; a.rel = 'noopener';
+        var c0 = td(a); c0.style.whiteSpace = 'nowrap';
+        if (j.jiraStatus) { var js = document.createElement('span'); js.textContent = ' ' + j.jiraStatus; js.style.color = '#8a8172'; c0.appendChild(js); }
+      }
       else td('일감 없음');
       td((j.products || []).join(', ') || String(j.config || ''));
       td(String(j.branch || '') + ' ' + String(j.sha || '')).style.whiteSpace = 'nowrap';
