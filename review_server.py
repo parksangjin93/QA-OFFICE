@@ -319,7 +319,10 @@ def load_pipeline(out):
     for r in rows:
         js = status.get(r.get("issueKey")) or {}
         r["jiraStatus"] = js.get("status")
-        r["done"] = bool(js.get("done")) or str(r.get("now") or "").startswith("끝남")
+        # Jira 가 완료여도 검증에서 실패·반박이 나왔거나 확인이 필요한 줄은 남긴다. 마지막 단계까지 끝나면 숨긴다.
+        bad = (((r.get("verify1") or {}).get("counts") or {}).get("실패")
+               or ((r.get("verify2") or {}).get("counts") or {}).get("반박") or r.get("now") == "확인 필요")
+        r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
     try:
