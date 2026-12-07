@@ -25,6 +25,8 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
   검증2 outcome: 동의 / 반박 / 근거 부족   (반박·근거 부족은 note 에 이유. 다시 돌렸으면 evidence 에 새 로그)
   통과·실패·반박은 evidence 가 있어야 한다. tc.md 에 없는 번호는 받지 않는다.
   검증1 대상은 랙에서 재부팅과 로그만으로 판정되는 TC 다. --list 의 scope 에 나온다. 대상은 전부 다뤄야 한다(안 돌린 것은 미실행으로 적는다).
+  tc.md 에 '기대 결과(로그 판정)' 열이 있으면 검증1 은 그 열만 보고 통과·실패를 낸다. '화면·사람 판정' 열은 직접 시험 몫이라 보지 않는다.
+  tc.md 에 '검증1 대상' 열이 있으면 그 값을 그대로 따른다. 없는 옛 표는 아래 기준으로 가른다.
   카메라가 필요한 TC, 실행 방법이 수동인 TC, N시간짜리 TC 는 대상이 아니다(--list 의 direct). 적지 않아도 된다.
   빠져 있으면 '직접 시험'(사람이 하는 시험으로 넘김)으로 자동 기록한다.
 
@@ -101,7 +103,8 @@ def direct_numbers(work):
             cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip("|"))]
             if cols is None:
                 if "번호" in cells:
-                    cols = dict((name, cells.index(name)) for name in ("카메라 필요", "실행 방법", "절차") if name in cells)
+                    cols = dict((name, cells.index(name)) for name in ("카메라 필요", "실행 방법", "절차", "검증1 대상")
+                                if name in cells)
                 continue
             if not re.match(r"^TC-\d+$", cells[0]) or cells[0] in out:
                 continue
@@ -109,7 +112,13 @@ def direct_numbers(work):
             def val(name):
                 i = cols.get(name)
                 return cells[i] if i is not None and i < len(cells) else ""
-            if val("카메라 필요").startswith("예"):
+            if "검증1 대상" in cols:
+                # TC 를 만들 때 대상 여부를 직접 적은 표. 그 값만 따른다.
+                v = val("검증1 대상")
+                if not v.startswith("예"):
+                    m = re.search(r"\((.+)\)", v)
+                    out[cells[0]] = (m.group(1).strip() if m else "검증1 대상 아님 표시")[:60]
+            elif val("카메라 필요").startswith("예"):
                 out[cells[0]] = "카메라 필요"
             elif val("실행 방법").startswith("수동"):
                 out[cells[0]] = "수동 TC"
@@ -176,7 +185,7 @@ def to_markdown(step, job, res, counts, at):
         lines.append("- 펌웨어: %s" % res["fw"])
     lines.append("- 결과: " + " · ".join("%s %d" % (k, counts.get(k, 0)) for k in OUTCOMES[step]))
     if counts.get(DIRECT):
-        lines.append("- 검증1 대상 아님(카메라·수동·장시간 → 직접 시험): %d건" % counts[DIRECT])
+        lines.append("- 검증1 대상 아님(→ 직접 시험): %d건" % counts[DIRECT])
     if res.get("summary"):
         lines += ["", str(res["summary"]).strip()]
     lines += ["", "| 번호 | 결과 | 근거 | 비고 |", "|---|---|---|---|"]
