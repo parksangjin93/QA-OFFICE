@@ -24,7 +24,8 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
   검증1 outcome: 통과 / 실패 / 미실행      (미실행은 note 에 이유. 예: 에이징 중, 수동 TC, 카메라 필요)
   검증2 outcome: 동의 / 반박 / 근거 부족   (반박·근거 부족은 note 에 이유. 다시 돌렸으면 evidence 에 새 로그)
   통과·실패·반박은 evidence 가 있어야 한다. tc.md 에 없는 번호는 받지 않는다.
-  검증1 은 tc.md 의 모든 TC 를 다뤄야 한다(안 돌린 것은 미실행으로 적는다).
+  검증1 대상은 tc.md 에서 '카메라 필요' 가 '아니오' 인 TC 다. 대상은 전부 다뤄야 한다(안 돌린 것은 미실행으로 적는다).
+  '카메라 필요' 가 '예' 인 TC 는 적지 않아도 된다. 빠져 있으면 '직접 시험'(사람이 하는 시험으로 넘김)으로 자동 기록한다.
 
 파이썬 표준 라이브러리만 쓴다.
 """
@@ -41,6 +42,7 @@ KST = timezone(timedelta(hours=9))
 OUTCOMES = {"verify1": ("통과", "실패", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
 NEED_EVIDENCE = ("통과", "실패", "반박")
 NEED_NOTE = ("미실행", "반박", "근거 부족")
+DIRECT = "직접 시험"   # 카메라가 필요해서 검증1 대상이 아닌 TC. 도구가 자동으로 채운다.
 # 머지 빌드 펌웨어가 떨어지는 곳. <여기>\\<일감 번호>\\<제품>_X<번호>.img 로 쌓인다(fota-portal 의 머지 빌드 설정과 같은 경로).
 FW_ROOTS = {
     "CRX3212": r"\\fs2\PROJECT_ds1\202305_CHICAGOIII_CRX3212\400_FW\420_Release\423_MERGE",
@@ -83,7 +85,25 @@ def tc_numbers(work):
     return out
 
 
-def check(step, res, numbers, job):
+def camera_numbers(work):
+    """tc.md 표에서 '카메라 필요' 열이 '예' 인 TC 번호. 그 열이 없으면 빈 목록(전부 검증1 대상)."""
+    out, col = [], None
+    with open(os.path.join(work, "tc.md"), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip("|"))]
+            if col is None:
+                if "카메라 필요" in cells:
+                    col = cells.index("카메라 필요")
+                continue
+            if re.match(r"^TC-\d+$", cells[0]) and len(cells) > col and cells[col].startswith("예") and cells[0] not in out:
+                out.append(cells[0])
+    return out
+
+
+def check(step, res, numbers, job, camera=()):
     """결과 파일이 형식에 맞는지 본다. 틀린 점을 전부 모아 돌려준다."""
     errs = []
     if not isinstance(res, dict):
@@ -122,9 +142,9 @@ def check(step, res, numbers, job):
         if oc in NEED_NOTE and not str(c.get("note") or "").strip():
             errs.append("%s: %s 인데 note(이유)가 없습니다" % (no, oc))
     if step == "verify1":
-        missing = [n for n in numbers if n not in seen]
+        missing = [n for n in numbers if n not in seen and n not in camera]
         if missing:
-            errs.append("빠진 TC %d개: %s%s (안 돌린 것은 미실행으로 적습니다)" % (
+            errs.append("빠진 TC %d개: %s%s (안 돌린 것은 미실행으로 적습니다. 카메라 필요 TC 는 안 적어도 됩니다)" % (
                 len(missing), ", ".join(missing[:8]), " 외" if len(missing) > 8 else ""))
     return errs
 
@@ -140,6 +160,8 @@ def to_markdown(step, job, res, counts, at):
     if res.get("fw"):
         lines.append("- 펌웨어: %s" % res["fw"])
     lines.append("- 결과: " + " · ".join("%s %d" % (k, counts.get(k, 0)) for k in OUTCOMES[step]))
+    if counts.get(DIRECT):
+        lines.append("- 검증1 대상 아님(카메라 필요 → 직접 시험): %d건" % counts[DIRECT])
     if res.get("summary"):
         lines += ["", str(res["summary"]).strip()]
     lines += ["", "| 번호 | 결과 | 근거 | 비고 |", "|---|---|---|---|"]
@@ -199,10 +221,15 @@ def cmd_list(base):
         else:
             continue
         work = os.path.join(base, "work", str(job.get("id")))
+        try:
+            nums, cam = tc_numbers(work), camera_numbers(work)
+        except OSError:
+            nums, cam = [], []
         rows.append({"job": job.get("id"), "issueKey": job.get("issueKey"), "products": job.get("products"),
                      "branch": job.get("branch"), "sha": str(job.get("sha"))[:8], "todo": todo,
                      "state": st.get(todo), "tc": os.path.join(work, "tc.md"),
                      "review": os.path.join(work, "review.md"),
+                     "scope": [n for n in nums if n not in cam], "direct": cam,
                      "verify1": os.path.join(work, "verify1.md") if todo == "verify2" else None,
                      "verify1By": (job.get("verify1") or {}).get("by"),
                      "commitDate": max([str(c.get("date") or "") for c in job.get("commits") or []] or [""]),
@@ -264,16 +291,21 @@ def main():
     try:
         res = load_json(args.result)
         numbers = tc_numbers(work)
+        camera = camera_numbers(work) if args.step == "verify1" else []
     except (OSError, ValueError) as e:
         print("파일을 읽지 못했습니다: %s" % e)
         return 2
-    errs = check(args.step, res, numbers, job)
+    errs = check(args.step, res, numbers, job, camera)
     if errs:
         print("기록하지 않았습니다. 고칠 점 %d개:" % len(errs))
         for e in errs:
             print(" - " + e)
         return 1
     res["by"] = str(res["by"]).strip()
+    given = set(c["no"] for c in res["cases"])
+    res["cases"] += [{"no": n, "outcome": DIRECT, "evidence": "", "note": "카메라 필요 — 검증1 대상 아님"}
+                     for n in camera if n not in given]
+    res["cases"].sort(key=lambda c: numbers.index(c["no"]))
     counts = {}
     for c in res["cases"]:
         counts[c["outcome"]] = counts.get(c["outcome"], 0) + 1
