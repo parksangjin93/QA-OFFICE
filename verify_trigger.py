@@ -24,7 +24,12 @@ Claude 는 사람 없이 돌 때 \\\\fs2 같은 네트워크 경로를 읽지도
       "busyProcesses": ["run_all", "run_until", "pytest"],   이 글자가 명령줄에 있는 프로세스가 돌면 검증1 을 시작하지 않는다
       "timeoutMin": {"verify1": 360, "verify2": 90}
     }
+      "pin": {"verify1_prompt.md": "<sha256>", ...}    선택. 검토함 tools 의 파일이 이 값과 다르면 시작하지 않는다.
 설정 파일이 없으면 아무것도 하지 않는다.
+
+검토함 tools 폴더는 여러 사람이 고칠 수 있는 공유 폴더다. 거기 있는 지시문과 도구가 랙에서 사람 없이 실행되므로,
+"pin" 에 확인한 파일의 sha256 을 적어 두면 누가 바꿨을 때 시작하지 않고 멈춘다. 지금 값은 --check 가 보여준다.
+이 파일(verify_trigger.py) 자체는 예약 작업이 랙 PC 로컬 복사본으로 돌리는 것이 안전하다.
 
 파이썬 표준 라이브러리만 쓴다. Jira·GitLab 에는 아무것도 쓰지 않는다.
 """
@@ -167,6 +172,25 @@ def sync_back(base, local, job_path, jid, step):
     return True
 
 
+PIN_FILES = ("verify_report.py", "verify1_prompt.md", "verify2_prompt.md",
+             "rack_fw_method.md", "rack_harness_method.md", "rack_capabilities.md")
+
+
+def sha256(path):
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def pin_mismatch(base, conf):
+    """설정의 pin 과 다른 tools 파일 이름들. pin 이 없으면 빈 목록."""
+    pin = conf.get("pin") or {}
+    return [n for n, want in pin.items() if sha256(os.path.join(base, "tools", n)) != str(want).lower()]
+
+
 def pending(base):
     rows = []
     for path in glob.glob(os.path.join(base, "queue", "*.json")):
@@ -226,6 +250,13 @@ def main():
                 print("  지시문 파일 없음: tools\\%s_prompt.md" % st)
         for name in ("rack_fw_method.md", "rack_harness_method.md"):
             print("%s: %s" % (name, "있음" if os.path.isfile(os.path.join(base, "tools", name)) else "없음 (검증1 이 멈춘다)"))
+        pin = conf.get("pin") or {}
+        print("tools 파일 sha256 (설정의 pin 에 적으면 바뀌었을 때 시작하지 않는다):")
+        for name in PIN_FILES:
+            h = sha256(os.path.join(base, "tools", name))
+            mark = "pin 없음" if name not in pin else ("pin 과 같음" if str(pin[name]).lower() == h else "pin 과 다름 — 시작하지 않는다")
+            print('  "%s": "%s"   [%s]' % (name, h, mark))
+        print("이 스크립트 위치: %s" % os.path.abspath(__file__))
         return 0
     if not rows:
         return 0
@@ -244,6 +275,12 @@ def main():
             update_request(job_path, waiting="하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
             print("하네스가 도는 중: " + hits[0])
             return 0
+    changed = pin_mismatch(base, conf)
+    if changed:
+        update_request(job_path, state="멈춤", endedAt=now_iso(),
+                       why="검토함 tools 의 파일이 랙 PC 에 확인해 둔 것과 다름: %s. 내용을 확인하고 랙 PC 설정의 pin 을 갱신해야 한다." % ", ".join(changed))
+        print("pin 과 다른 파일: " + ", ".join(changed))
+        return 1
     prompt_path = os.path.join(base, "tools", step + "_prompt.md")
     try:
         with open(prompt_path, encoding="utf-8-sig") as f:
