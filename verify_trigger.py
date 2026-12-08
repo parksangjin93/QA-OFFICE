@@ -11,7 +11,9 @@
 설정 파일(랙 PC 에 직접 만든다): %USERPROFILE%\\.qa-verify\\trigger.json
     {
       "claudeExe": "claude 실행 파일의 전체 경로",
-      "claudeArgs": ["-p"],                         사람 없이 돌릴 때 필요한 인자. 허용할 도구 범위는 여기서 정한다.
+      "claudeArgs": {"verify1": ["-p", ...], "verify2": ["-p", ...]},
+                                                    사람 없이 돌릴 때 필요한 인자. 허용할 도구 범위는 여기서 정한다.
+                                                    단계마다 따로 줄 수 있다(검증2 는 읽기만 하므로 더 좁게). 목록 하나로 주면 두 단계에 같이 쓴다.
       "cwd": {"verify1": "하네스 폴더", "verify2": "하네스 폴더"},
       "by": {"verify1": "rack-A", "verify2": "rack-B"},
       "busyProcesses": ["run_all", "run_until", "pytest"],   이 글자가 명령줄에 있는 프로세스가 돌면 검증1 을 시작하지 않는다
@@ -147,6 +149,13 @@ def main():
         held = lock_held(lock, max(conf["timeoutMin"].values()))
         print("실행 중인 검증: %s" % (json.dumps(held, ensure_ascii=False) if held else "없음"))
         print("하네스 프로세스: %s" % (busy_lines(conf.get("busyProcesses")) or "없음"))
+        extra = conf.get("claudeArgs") or []
+        for st in ("verify1", "verify2"):
+            print("%s 실행 인자: %s" % (LABEL[st], " ".join(str(a) for a in (extra.get(st) or [] if isinstance(extra, dict) else extra))))
+            if not os.path.isfile(os.path.join(base, "tools", st + "_prompt.md")):
+                print("  지시문 파일 없음: tools\\%s_prompt.md" % st)
+        for name in ("rack_fw_method.md", "rack_harness_method.md"):
+            print("%s: %s" % (name, "있음" if os.path.isfile(os.path.join(base, "tools", name)) else "없음 (검증1 이 멈춘다)"))
         return 0
     if not rows:
         return 0
@@ -184,7 +193,10 @@ def main():
     cwd = str((conf.get("cwd") or {}).get(step) or "") or None
     tail, code = "", None
     try:
-        p = subprocess.run([exe] + [str(a) for a in conf.get("claudeArgs") or []], input=prompt.encode("utf-8"),
+        extra = conf.get("claudeArgs") or []
+        if isinstance(extra, dict):
+            extra = extra.get(step) or []
+        p = subprocess.run([exe] + [str(a) for a in extra], input=prompt.encode("utf-8"),
                            capture_output=True, cwd=cwd, timeout=int(conf["timeoutMin"].get(step, 360)) * 60,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         code = p.returncode
