@@ -284,13 +284,6 @@ def main():
                        why="검토함 tools 의 파일이 랙 PC 에 확인해 둔 것과 다름: %s. 내용을 확인하고 랙 PC 설정의 pin 을 갱신해야 한다." % ", ".join(changed))
         print("pin 과 다른 파일: " + ", ".join(changed))
         return 1
-    prompt_path = os.path.join(base, "tools", step + "_prompt.md")
-    try:
-        with open(prompt_path, encoding="utf-8-sig") as f:
-            prompt = f.read()
-    except OSError:
-        update_request(job_path, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
-        return 1
     by = str((conf.get("by") or {}).get(step) or ("rack-A" if step == "verify1" else "rack-B"))
     cwd = str((conf.get("cwd") or {}).get(step) or "")
     if not os.path.isdir(cwd):
@@ -301,12 +294,26 @@ def main():
     write_json_atomic(lock, {"job": job["id"], "step": step, "host": socket.gethostname(), "pid": os.getpid(), "at": now_iso()})
     try:
         local = make_local(base, cwd, job, step)
+        # Claude 가 실제로 읽고 실행하는 것은 로컬 복사본이다. 복사한 뒤의 파일로 한 번 더 확인한다.
+        changed = pin_mismatch(local, conf)
+        if changed:
+            raise ValueError("복사한 tools 파일이 확인해 둔 것과 다름: " + ", ".join(changed))
     except Exception as e:
         try:
             os.remove(lock)
         except OSError:
             pass
         update_request(job_path, state="멈춤", why="로컬로 복사하지 못함: %s: %s" % (type(e).__name__, str(e)[:200]), endedAt=now_iso())
+        return 1
+    try:   # 지시문도 확인을 마친 로컬 복사본에서 읽는다
+        with open(os.path.join(local, "tools", step + "_prompt.md"), encoding="utf-8-sig") as f:
+            prompt = f.read()
+    except OSError:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+        update_request(job_path, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
         return 1
     prompt += "\n\n===== 이번 실행 =====\n대상 작업: %s\n실행자 이름(by): %s\n검토함 폴더: %s\n" % (job["id"], by, local)
     started = update_request(job_path, state="시작함", startedAt=now_iso(), host=socket.gethostname(), waiting="")
