@@ -206,6 +206,9 @@ def pending(base):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):      # 콘솔이 못 찍는 글자 때문에 죽지 않게. pythonw 로 돌면 둘 다 None 이다.
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="검증 시작 요청 처리")
     ap.add_argument("--base", default=os.environ.get("QA_REVIEW_BASE", DEFAULT_BASE))
     ap.add_argument("--config", default=CONFIG)
