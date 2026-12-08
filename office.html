@@ -364,7 +364,7 @@ h1,h2{margin:0}
       td((j.products || []).join(', ') || String(j.config || ''));
       td(String(j.branch || '') + ' ' + String(j.sha || '')).style.whiteSpace = 'nowrap';
       td(stepChip(s.review)); td(stepChip(s.tc));
-      td(verChip(s.verify1, j.verify1, ['실패'])); td(verChip(s.verify2, j.verify2, ['반박', '근거 부족']));
+      td(verChip(s.verify1, j.verify1, ['실패', '확인 필요'])); td(verChip(s.verify2, j.verify2, ['반박', '근거 부족']));
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
       if (j.now === '확인 필요') now.style.color = '#b42318';

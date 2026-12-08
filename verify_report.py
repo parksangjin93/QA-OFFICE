@@ -24,7 +24,9 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
         {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "note": ""}
       ]
     }
-  검증1 outcome: 통과 / 실패 / 미실행      (미실행은 note 에 이유. 예: 에이징 중, 수동 TC, 카메라 필요)
+  검증1 outcome: 통과 / 실패 / 확인 필요 / 미실행
+      미실행은 note 에 이유(예: 에이징 중, 명령 근거 없음).
+      확인 필요는 돌려서 동작은 봤지만 맞는 동작인지 판단할 사양 근거가 없을 때 쓴다. evidence 에 본 동작, note 에 무엇을 확인해야 하는지.
   검증2 outcome: 동의 / 반박 / 근거 부족   (반박·근거 부족은 note 에 이유. 다시 돌렸으면 evidence 에 새 로그)
   통과·실패·반박은 evidence 가 있어야 한다. tc.md 에 없는 번호는 받지 않는다.
   검증1 대상은 랙에서 재부팅과 로그만으로 판정되는 TC 다. --list 의 scope 에 나온다. 대상은 전부 다뤄야 한다(안 돌린 것은 미실행으로 적는다).
@@ -45,9 +47,9 @@ from datetime import datetime, timedelta, timezone
 
 DEFAULT_BASE = r"\\fs2\TEAM_ds1\FW팀\박상진\검토함"
 KST = timezone(timedelta(hours=9))
-OUTCOMES = {"verify1": ("통과", "실패", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
-NEED_EVIDENCE = ("통과", "실패", "반박")
-NEED_NOTE = ("미실행", "반박", "근거 부족")
+OUTCOMES = {"verify1": ("통과", "실패", "확인 필요", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
+NEED_EVIDENCE = ("통과", "실패", "확인 필요", "반박")
+NEED_NOTE = ("미실행", "확인 필요", "반박", "근거 부족")
 DIRECT = "직접 시험"   # 랙에서 자동으로 판정할 수 없어 검증1 대상이 아닌 TC. 도구가 자동으로 채운다.
 # 머지 빌드 펌웨어가 떨어지는 곳. <여기>\\<일감 번호>\\<제품>_X<번호>.img 로 쌓인다(fota-portal 의 머지 빌드 설정과 같은 경로).
 FW_ROOTS = {
