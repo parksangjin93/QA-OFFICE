@@ -16,6 +16,10 @@
 - <검토함>\tools\verify_report.py 를 쓴다. --base 는 주지 않는다(스스로 이 폴더를 찾는다).
 - python verify_report.py --list 에서 대상 작업을 찾는다. tc, verify1, review 경로가 나온다. todo 가 verify2 가 아니면 멈춘다.
 - python verify_report.py --job <id> --step verify2 --start --by <실행자 이름>
+- 줄 번호 확인: 검증1 의 줄 번호는 \n 과 단독 \r 을 모두 줄바꿈으로 센 값이다.
+  - python C:\fw674\loglines.py 를 실행할 수 있으면 그것으로 줄 범위 출력, 구간 검색, 부팅 목록을 본다(검증1 과 같은 기준으로 센다).
+  - 실행이 거부되면 Read·Grep 으로 본다. 이때 줄 번호가 조금 어긋날 수 있다. 인용한 내용이 같은 부팅 구간 안에 그대로 있으면 줄 번호 차이만으로는 반박·근거 부족으로 적지 않는다. 대신 summary 에 "줄 번호가 n줄 어긋남"을 적는다.
+  - 거부된 명령을 다른 방법으로 돌려 실행하려 하지 않는다.
 
 2. 대상
 - 검증1 결과가 "통과", "실패", "확인 필요"인 TC만 본다.
