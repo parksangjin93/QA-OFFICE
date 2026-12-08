@@ -46,6 +46,10 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 DEFAULT_BASE = r"\\fs2\TEAM_ds1\FW팀\박상진\검토함"
+# 이 파일이 <검토함>\tools\ 안에 있으면 그 검토함을 쓴다. 랙 PC 에서 사람 없이 돌 때는 로컬로 복사해 둔 검토함에서 돈다.
+_NEAR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.path.isdir(os.path.join(_NEAR, "queue")):
+    DEFAULT_BASE = _NEAR
 KST = timezone(timedelta(hours=9))
 OUTCOMES = {"verify1": ("통과", "실패", "확인 필요", "미실행"), "verify2": ("동의", "반박", "근거 부족")}
 NEED_EVIDENCE = ("통과", "실패", "확인 필요", "반박")
@@ -200,7 +204,7 @@ def to_markdown(step, job, res, counts, at):
     return "\n".join(lines) + "\n"
 
 
-def find_firmware(job):
+def find_firmware(job, base=None):
     """이 일감의 머지 빌드 펌웨어 파일을 찾는다. 찾기만 하고 장비에 올리지 않는다.
 
     파일 이름만으로는 이 작업의 커밋으로 만든 빌드인지 알 수 없다. 만든 시각과 릴리즈 노트를 같이 돌려주니
@@ -210,11 +214,16 @@ def find_firmware(job):
     key = job.get("issueKey")
     if not key:
         return out
+    # 로컬로 복사해 둔 검토함이면 <검토함>\fw\<일감 번호>\ 에 이미지가 같이 와 있다. 그쪽을 먼저 본다.
+    local = os.path.join(base, "fw", key) if base else ""
     for product in job.get("products") or []:
         root = FW_ROOTS.get(str(product))
-        if not root:
+        if local and os.path.isdir(local):
+            folder = local
+        elif root:
+            folder = os.path.join(root, key)
+        else:
             continue
-        folder = os.path.join(root, key)
         try:
             names = sorted(os.listdir(folder))
         except OSError:
@@ -263,7 +272,7 @@ def cmd_list(base):
                      "verify1": os.path.join(work, "verify1.md") if todo == "verify2" else None,
                      "verify1By": (job.get("verify1") or {}).get("by"),
                      "commitDate": max([str(c.get("date") or "") for c in job.get("commits") or []] or [""]),
-                     "firmware": find_firmware(job)})
+                     "firmware": find_firmware(job, base)})
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0
 

@@ -10,7 +10,10 @@
 - 대상 작업과 실행자 이름은 이 글 맨 아래 "이번 실행"에 있다. 그 작업 하나만 한다.
 
 1. 준비
-- <검토함>\tools\verify_report.py 를 쓴다.
+- "이번 실행"의 검토함 폴더는 이 PC 로컬에 복사해 둔 것이다. 네트워크 경로(\\fs2\...)는 읽거나 실행하지 않는다. tc.md, 검증1 결과, review.md 는 전부 이 폴더에 있다.
+- 결과는 이 폴더에 기록하면 된다. 끝나면 실행 도구가 검토함 원본으로 옮긴다.
+- 검증1 근거의 로그 파일은 이 PC 로컬 경로다. 그대로 열면 된다.
+- <검토함>\tools\verify_report.py 를 쓴다. --base 는 주지 않는다(스스로 이 폴더를 찾는다).
 - python verify_report.py --list 에서 대상 작업을 찾는다. tc, verify1, review 경로가 나온다. todo 가 verify2 가 아니면 멈춘다.
 - python verify_report.py --job <id> --step verify2 --start --by <실행자 이름>
 
