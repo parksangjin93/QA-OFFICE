@@ -17,7 +17,7 @@
 *,*::before,*::after{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
 h1,h2{margin:0}
-.wrap{max-width:1440px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+.wrap{max-width:1680px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .chip{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap;background:var(--gray-bg)}
 .chip.blue{background:var(--blue-bg);color:var(--blue)}.chip.orange{background:var(--orange-bg);color:var(--orange)}.chip.red{background:var(--red-bg);color:var(--red)}
@@ -43,6 +43,16 @@ h1,h2{margin:0}
 .panels{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .quiet{color:var(--quiet);font-size:12px}
+/* 사무실 장면 옆에 선택한 캐릭터 내용을 붙인다. 화면이 좁으면 오른쪽에 띄운다. */
+.top{display:flex;gap:14px;align-items:flex-start}
+.top .stage{flex:0 1 1202px;min-width:0}
+#sel{flex:1 1 320px;min-width:300px;max-height:722px;overflow:auto;box-sizing:border-box}
+#selClose{display:none;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer}
+@media (max-width:1560px){
+  #sel{position:fixed;right:12px;top:12px;width:360px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);z-index:20;box-shadow:0 8px 28px rgba(0,0,0,.28);display:none}
+  #sel.open{display:flex}
+  #selClose{display:inline-block}
+}
 .warnbar{background:var(--red-bg);color:var(--red);border-radius:10px;padding:8px 12px;font-weight:700}
 </style>
 </head>
@@ -63,15 +73,10 @@ h1,h2{margin:0}
     </div>
   </header>
   <div id="bars"></div>
-  <div class="stage"><div id="scene"><a class="board" href="/">검토 게시판 <span id="boardCnt">대기 0</span></a></div></div>
-  <section class="panel" style="margin:0 0 14px">
-    <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
-    <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
-    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
-  </section>
-  <div class="panels">
-    <section class="panel" style="flex:2 1 420px" aria-live="polite">
-      <span class="quiet">선택한 에이전트 · 캐릭터를 누르세요</span>
+  <div class="top">
+    <div class="stage"><div id="scene"><a class="board" href="/">검토 게시판 <span id="boardCnt">대기 0</span></a></div></div>
+    <section class="panel" id="sel" aria-live="polite">
+      <div class="row" style="justify-content:space-between"><span class="quiet">선택한 에이전트 · 캐릭터를 누르세요</span><button type="button" id="selClose" aria-label="닫기">닫기</button></div>
       <div class="row" style="justify-content:space-between"><h2 id="sName" style="font-size:20px"></h2><span class="chip" id="sState"></span></div>
       <span class="quiet" id="sPlace"></span>
       <span id="sToday" hidden></span>
@@ -80,6 +85,13 @@ h1,h2{margin:0}
       <div class="row" id="sLinks" style="flex-wrap:wrap;gap:8px"></div>
       <span class="quiet" id="sWhen"></span>
     </section>
+  </div>
+  <section class="panel" style="margin:0 0 14px">
+    <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
+    <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
+    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
+  </section>
+  <div class="panels">
     <section class="panel" style="flex:1 1 280px">
       <h2 style="font-size:15px">제품 검증 작업</h2>
       <span id="pipeLine"></span>
@@ -143,6 +155,8 @@ h1,h2{margin:0}
       r(4,10,6,3,color)+r(3,10,1,2,S,'armL')+r(10,10,1,2,S,'armR')+r(4,13,2,2,'#3a3f4a','legL')+r(8,13,2,2,'#3a3f4a','legR')+hat(hatKind, color)+'</svg>';
   }
 
+  $('selClose').addEventListener('click', function () { $('sel').classList.remove('open'); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('sel').classList.remove('open'); });
   var scene = $('scene'), agents = [], byId = {}, selected = CFG.selected || DEFS[0][0], tick = 0, status = null;
   ROOMS.forEach(function (m) {
     var d = document.createElement('div'); d.className = 'room';
@@ -170,7 +184,7 @@ h1,h2{margin:0}
       st: 'off', doing: '상태 정보 없음. 이 에이전트는 아직 연결되지 않았습니다.', when: '', el: btn, screen: u,
       svg: btn.querySelector('svg'), bub: btn.querySelector('.bub'),
       armL: btn.querySelector('.armL'), armR: btn.querySelector('.armR'), legL: btn.querySelector('.legL'), legR: btn.querySelector('.legR') };
-    btn.addEventListener('click', function () { selected = a.id; renderSelected(); });
+    btn.addEventListener('click', function () { selected = a.id; $('sel').classList.add('open'); renderSelected(); });
     scene.appendChild(btn); agents.push(a); byId[a.id] = a;
   });
 
