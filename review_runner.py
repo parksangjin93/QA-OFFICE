@@ -193,8 +193,12 @@ TC_RULE = """TC 를 표로 쓴다. 열은 다음과 같다.
 RACK_FILE = os.path.join("tools", "rack_capabilities.md")
 
 
-def load_rack(root):
-    """랙 세션이 써 둔 '랙에서 할 수 있는 일' 목록. 없으면 (목록 없음)."""
+def load_rack(root, products=()):
+    """랙 세션이 써 둔 '랙에서 할 수 있는 일' 목록에서 이 작업의 제품 구간만 골라 돌려준다. 없으면 (목록 없음).
+
+    파일은 '## <제품 이름> ...' 으로 제품마다 구간이 나뉜다. 제품 이름은 글자와 숫자만 비교한다(XVD-302 = XVD302).
+    """
+    import re
     try:
         with open(os.path.join(root, RACK_FILE), encoding="utf-8-sig") as f:
             text = f.read().strip()
@@ -202,7 +206,23 @@ def load_rack(root):
         return "(목록 없음)"
     if not text:
         return "(목록 없음)"
-    return text[:12000] + ("\n(이하 잘림)" if len(text) > 12000 else "")
+
+    def norm(x):
+        return re.sub(r"[^A-Za-z0-9가-힣]", "", str(x)).upper()
+    parts = re.split(r"(?m)^(?=## )", text)
+    head = parts[0].strip() if parts and not parts[0].startswith("## ") else ""
+    want = [norm(x) for x in products if norm(x)]
+    picked = []
+    for sec in parts:
+        if not sec.startswith("## "):
+            continue
+        title = norm(sec.split("\n", 1)[0])
+        if any(title.startswith(w) or w in title for w in want):
+            picked.append(sec.strip())
+    if not picked:
+        return (head + "\n\n" if head else "") + "(이 작업의 제품 %s 은(는) 목록에 없음. 랙에서 할 수 있는 동작이 없는 것으로 본다)" % ", ".join(products)
+    out = (head + "\n\n" if head else "") + "\n\n".join(picked)
+    return out[:30000] + ("\n(이하 잘림)" if len(out) > 30000 else "")
 
 
 TC_SKIP = "이 작업은 일감 번호가 없어 리뷰만 한다. 이 부분에는 \"해당 없음\" 한 줄만 쓴다."
@@ -352,7 +372,7 @@ def main():
                            branch=job["branch"], products=", ".join(job["products"]),
                            issue=job.get("issueKey") or "없음", related=", ".join(job.get("relatedKeys") or []) or "없음",
                            issue_text=issue_text, diff=diff,
-                           rack=load_rack(args.root) if job["mode"] == "검증" else "(해당 없음)")
+                           rack=load_rack(args.root, job.get("products") or []) if job["mode"] == "검증" else "(해당 없음)")
     job["steps"]["review"] = "진행 중"
     job["reviewStartedAt"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     write_json_atomic(job_path, job)
