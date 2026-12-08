@@ -12,6 +12,9 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
     python verify_report.py --job <작업 id> --step verify1 --result 결과.json
         결과 기록. 형식이 틀리면 아무것도 쓰지 않고 이유를 알려준다.
 
+    python verify_report.py --job <작업 id> --skip --by <누가> --why "이유"
+        이 작업은 기기 검증을 하지 않기로 표시한다. 대기 목록에서 빠지고 현황판에는 '검증 제외'로 보인다.
+
 결과.json 형식:
     {
       "by": "rack-A",                       누가 했는지. 검증2 는 검증1 과 다른 이름이어야 한다.
@@ -54,6 +57,7 @@ FW_ROOTS = {
     "IX3000": r"\\fs2\PROJECT_ds1\202204_ITHACA\400_FW\420_Release\423_MERGE",
     "KP2": r"\\fs2\PROJECT_ds1\202004_PHOENIX\400_FW\420_Release\423_MERGE",
 }
+SKIP = "검증 제외"
 LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
 
 
@@ -236,7 +240,7 @@ def cmd_list(base):
         except (OSError, ValueError):
             continue
         st = job.get("steps") or {}
-        if st.get("tc") != "완료":
+        if st.get("tc") != "완료" or st.get("verify1") == SKIP:
             continue
         if st.get("verify1") != "완료":
             todo = "verify1"
@@ -271,6 +275,8 @@ def main():
     ap.add_argument("--start", action="store_true")
     ap.add_argument("--by", default="")
     ap.add_argument("--result")
+    ap.add_argument("--skip", action="store_true", help="이 작업은 기기 검증을 하지 않는다")
+    ap.add_argument("--why", default="")
     args = ap.parse_args()
     base = args.base.rstrip("\\/")
     if not os.path.isdir(os.path.join(base, "queue")):
@@ -278,7 +284,9 @@ def main():
         return 2
     if args.list:
         return cmd_list(base)
-    if not args.job or not args.step or not (args.start or args.result):
+    if args.job and args.skip:
+        args.step = args.step or "verify1"
+    if not args.job or not args.step or not (args.start or args.result or args.skip):
         print("--job, --step 과 함께 --start 또는 --result 가 필요합니다. 목록은 --list")
         return 2
     if not re.match(r"^[A-Za-z0-9._-]+$", args.job):
@@ -295,6 +303,24 @@ def main():
         print("이 작업은 TC 가 없습니다(리뷰만 하는 작업이거나 아직 리뷰 전). 검증 대상이 아닙니다")
         return 2
     work = os.path.join(base, "work", job["id"])
+
+    if args.skip:
+        if not args.by.strip() or not args.why.strip():
+            print("--skip 에는 --by(누가 정했는지)와 --why(이유)가 필요합니다")
+            return 2
+        if steps.get("verify1") in ("완료", "진행 중"):
+            print("검증1 이 이미 %s 입니다. 제외로 바꾸지 않았습니다" % steps.get("verify1"))
+            return 2
+        steps["verify1"] = steps["verify2"] = SKIP
+        job["verifySkip"] = {"by": args.by.strip(), "at": now_iso(), "why": args.why.strip()[:300]}
+        if job.get("state") == "장비 시험 대기":
+            job["state"] = SKIP
+        write_json_atomic(job_path, job)
+        print("검증 제외로 표시: %s" % job["id"])
+        return 0
+    if steps.get("verify1") == SKIP:
+        print("이 작업은 검증 제외로 표시돼 있습니다 (%s)" % ((job.get("verifySkip") or {}).get("why") or ""))
+        return 2
 
     if args.start:
         if not args.by.strip():

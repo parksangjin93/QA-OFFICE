@@ -274,6 +274,8 @@ def _job_row(job):
         now = "리뷰 " + steps.get("review")
     elif steps.get("tc") != "완료":
         now = "끝남 (리뷰만)"
+    elif steps.get("verify1") == "검증 제외":
+        now = "끝남 (검증 제외)"
     elif steps.get("verify1") != "완료":
         now = "검증1 " + str(steps.get("verify1") or "대기")
     elif steps.get("verify2") != "완료":
