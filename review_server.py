@@ -259,6 +259,59 @@ def _job_stage(job):
     return "끝남"
 
 
+REQ_LABEL = {"verify1": "검증1", "verify2": "검증2"}
+
+
+def _can_start(job):
+    """현황판에서 지금 시작 버튼을 눌러도 되는 검증 단계. 없으면 None."""
+    steps = job.get("steps") or {}
+    if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함"):
+        return None
+    if steps.get("tc") != "완료" or steps.get("verify1") == "검증 제외":
+        return None
+    if steps.get("verify1") in (None, "대기"):
+        return "verify1"
+    if steps.get("verify1") == "완료" and steps.get("verify2") in (None, "대기"):
+        return "verify2"
+    return None
+
+
+def _verify1_scope(job_id):
+    """검증1 대상 TC 수. 읽지 못하면 None."""
+    try:
+        import verify_report
+        work = os.path.join(BASE, "work", job_id)
+        direct = verify_report.direct_numbers(work)
+        return len([n for n in verify_report.tc_numbers(work) if n not in direct])
+    except Exception:
+        return None
+
+
+def act_verify_request(body):
+    """현황판의 시작 버튼. 작업 파일에 요청만 적는다. 실제 시작은 랙 PC 의 verify_trigger.py 가 한다."""
+    jid, step = str(body.get("job") or ""), str(body.get("step") or "")
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
+        raise ValueError("작업 id 형식이 아닙니다")
+    path = os.path.join(BASE, "queue", jid + ".json")
+    job = json.loads(read_text(path))
+    req = job.get("verifyRequest") or {}
+    if body.get("cancel"):
+        if req.get("state") != "요청됨":
+            raise Refused("취소할 수 있는 요청이 없습니다. 랙에서 이미 시작했으면 여기서 멈출 수 없습니다.")
+        job["verifyRequest"] = dict(req, state="취소됨", endedAt=now_iso())
+        write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+        return {"ok": True, "message": "요청을 취소했습니다."}
+    if step not in REQ_LABEL:
+        raise ValueError("단계가 올바르지 않습니다")
+    if _can_start(job) != step:
+        raise Refused("지금은 %s 을 시작할 수 없는 상태입니다." % REQ_LABEL[step])
+    if step == "verify1" and _verify1_scope(jid) == 0:
+        raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
+    job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso()}
+    write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    return {"ok": True, "message": "%s 시작을 요청했습니다. 랙 PC 가 가져가면 진행 중으로 바뀝니다." % REQ_LABEL[step]}
+
+
 def _job_row(job):
     """일감별 현황판 한 줄. 단계마다 지금 상태와, 검증은 결과 건수까지."""
     steps = job.get("steps") or {}
@@ -297,6 +350,26 @@ def _job_row(job):
             "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now}
 
 
+def _job_row_request(row, job):
+    """시작 요청 상태를 줄에 붙인다."""
+    req = job.get("verifyRequest") or {}
+    label = REQ_LABEL.get(req.get("step"), "")
+    if req.get("state") == "요청됨":
+        row["now"] = "%s 요청됨 (랙 대기)" % label
+    elif req.get("state") == "멈춤" and (job.get("steps") or {}).get(req.get("step")) != "완료":
+        row["now"] = "%s 멈춤" % label
+    if req.get("state") in ("요청됨", "시작함", "멈춤"):
+        row["request"] = {"step": req.get("step"), "state": req.get("state"), "at": req.get("at"),
+                          "why": str(req.get("why") or req.get("waiting") or "")[:400]}
+    can = _can_start(job)
+    if can == "verify1" and _verify1_scope(str(job.get("id"))) == 0:
+        can = None
+        if row["now"].startswith("검증1"):
+            row["now"] = "검증1 대상 없음"
+    row["canStart"] = can
+    return row
+
+
 def load_pipeline(out):
     """queue\\*.json 을 읽어 단계별 대기 건수를 세고, 제품 캐릭터(office_config.json 의 pipeline)에 붙인다."""
     import glob
@@ -312,7 +385,7 @@ def load_pipeline(out):
         counts[stage] += 1
         per.setdefault(str(job.get("config") or ""), []).append((stage, job.get("issueKey") or "일감 없음"))
         try:
-            rows.append(_job_row(job))
+            rows.append(_job_row_request(_job_row(job), job))
         except Exception:
             pass
     out["pipeline"] = counts
@@ -324,7 +397,8 @@ def load_pipeline(out):
         # Jira 가 완료여도 검증에서 실패·반박이 나왔거나 확인이 필요한 줄은 남긴다. 마지막 단계까지 끝나면 숨긴다.
         bad = (((r.get("verify1") or {}).get("counts") or {}).get("실패")
                or ((r.get("verify1") or {}).get("counts") or {}).get("확인 필요")
-               or ((r.get("verify2") or {}).get("counts") or {}).get("반박") or r.get("now") == "확인 필요")
+               or ((r.get("verify2") or {}).get("counts") or {}).get("반박") or r.get("now") == "확인 필요"
+               or (r.get("request") or {}).get("state") in ("요청됨", "시작함", "멈춤"))
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
@@ -1125,6 +1199,7 @@ ACTIONS = {
     "/api/open-local": act_open_local,
     "/api/fetch-posted": act_fetch_posted,
     "/api/unpost": act_unpost,
+    "/api/verify-request": act_verify_request,
 }
 
 

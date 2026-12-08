@@ -89,7 +89,7 @@ h1,h2{margin:0}
   <section class="panel" style="margin:0 0 14px">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
-    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
+    <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
   </section>
   <div class="panels">
     <section class="panel" style="flex:1 1 280px">
@@ -332,6 +332,28 @@ h1,h2{margin:0}
     return chip;
   }
   var showDone = false, lastJobs = [];
+  function reqBtn(j, step, cancel) {
+    var name = step === 'verify1' ? '검증1' : '검증2';
+    var b = document.createElement('button'); b.type = 'button';
+    b.textContent = cancel ? '요청 취소' : name + ' 시작';
+    b.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
+    b.onclick = async function () {
+      if (!cancel) {
+        var msg = step === 'verify1'
+          ? (j.issueKey || j.id) + ' 검증1 을 랙 PC 에서 시작합니다.\n\n랙 장비(' + (j.products || []).join(', ') + ')의 펌웨어를 커밋 빌드로 바꿔서 시험하고, 끝나면 원래 버전으로 되돌립니다. 그동안 에이징과 하네스는 돌릴 수 없습니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
+          : (j.issueKey || j.id) + ' 검증2 를 랙 PC 에서 시작합니다. 검증1 로그를 읽기만 하고 장비는 건드리지 않습니다. 시작할까요?';
+        if (!confirm(msg)) return;
+      }
+      b.disabled = true;
+      try {
+        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: step, cancel: cancel }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+        var d = await res.json();
+        if (!d.ok) alert(d.message || '요청하지 못했습니다.');
+      } catch (e) { alert('서버에 닿지 않습니다.'); }
+      poll();
+    };
+    return b;
+  }
   function renderJobs(all) {
     lastJobs = all;
     var t = $('jobTable'); t.textContent = '';
@@ -367,7 +389,11 @@ h1,h2{margin:0}
       td(verChip(s.verify1, j.verify1, ['실패', '확인 필요'])); td(verChip(s.verify2, j.verify2, ['반박', '근거 부족']));
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
-      if (j.now === '확인 필요') now.style.color = '#b42318';
+      if (j.now === '확인 필요' || /멈춤$/.test(j.now || '')) now.style.color = '#b42318';
+      var rq = j.request;
+      if (rq && rq.why) { var w = document.createElement('div'); w.textContent = rq.why; w.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#6b6558;font-size:12px'; now.appendChild(w); }
+      if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
+      if (rq && rq.state === '요청됨') now.appendChild(reqBtn(j, rq.step, true));
     });
   }
   async function poll() {
