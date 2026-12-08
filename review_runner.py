@@ -156,6 +156,7 @@ PROMPT = """너는 펌웨어 QA 엔지니어를 돕는 검증 담당이다. 아�
 
 TC_RULE = """TC 를 표로 쓴다. 열은 다음과 같다.
 | 번호 | 구분 | 사전 조건 | 절차 | 기대 결과(로그 판정) | 기대 결과(화면·사람 판정) | 실행 방법 | 카메라 필요 | 검증1 대상 | 장비 상태 변경과 원복 |
+- 번호: TC-01, TC-02 처럼 "TC-" 와 두 자리 숫자로 적는다. 다른 TC 를 가리킬 때도 같은 표기를 쓴다.
 - 구분: 원래 증상 재현, 정상 경로, 경계값, 조건 조합, 설정 경로·기본값, 반복·장시간, 사이드 이펙트, 회귀·형제 제품 중에서 고른다. 이 변경과 무관한 구분은 만들지 않는다.
 - 실행 방법: 콘솔, adb, 수동 중 하나. 콘솔·adb 면 실제 명령을 적되, 자료에 근거가 없는 명령은 "명령 확인 필요" 라고 적는다.
 - 기대 결과는 둘로 나눠 적는다. 둘 다 측정 가능하게 쓴다.
@@ -176,6 +177,19 @@ TC_RULE = """TC 를 표로 쓴다. 열은 다음과 같다.
 표 아래에 "## 자동으로 못 하는 TC" 를 두고, 사람이 직접 해야 하는 TC 번호와 이유를 적는다."""
 
 TC_SKIP = "이 작업은 일감 번호가 없어 리뷰만 한다. 이 부분에는 \"해당 없음\" 한 줄만 쓴다."
+
+
+def normalize_tc(tc):
+    """표의 번호 칸이 숫자만 있으면 TC-NN 으로 맞춘다. 검증 도구와 대시보드가 이 표기로 행을 찾는다."""
+    import re
+    out = []
+    for line in tc.split("\n"):
+        m = re.match(r"^(\|\s*)(?:TC[-_ ]?)?(\d+)(\s*\|.*)$", line, re.I)
+        out.append("%sTC-%02d%s" % (m.group(1), int(m.group(2)), m.group(3)) if m else line)
+    tc = "\n".join(out)
+    if not re.search(r"(?m)^\|\s*TC-\d+\s*\|", tc):
+        raise RuntimeError("TC 표에서 TC 행을 찾지 못함. raw_output.md 를 확인")
+    return tc
 
 
 def call_claude(prompt, model):
@@ -320,6 +334,12 @@ def main():
             raise RuntimeError("출력에 구분선이 없음. raw_output.md 를 확인")
         review = text.split(MARK_REVIEW, 1)[1].split(MARK_TC, 1)[0].strip() + "\n"
         tc = text.split(MARK_TC, 1)[1].strip() + "\n"
+        if job["mode"] == "검증":
+            try:
+                tc = normalize_tc(tc)
+            except RuntimeError:
+                write_text_atomic(os.path.join(work, "raw_output.md"), text)
+                raise
     except Exception as e:  # 실패는 통과로 남기지 않는다.
         job["steps"]["review"] = "실패"
         job["state"] = "확인 필요"
