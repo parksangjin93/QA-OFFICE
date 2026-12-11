@@ -196,7 +196,7 @@ def _preflight(dut_cfg: Path, spec: Path, mode: str = "live",
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="live", choices=["live", "offline"])
-    ap.add_argument("--source", default="direct", choices=["direct", "daemon"],
+    ap.add_argument("--source", default="direct", choices=["direct", "daemon", "coterm"],
                     help="live 모드에서 포트를 직접 열지(direct, 기본), "
                          "crx-continuous 상시 프로그램에 접속할지(daemon)")
     ap.add_argument("--dut-config", default=str(ROOT / "config" / "duts.yaml"))

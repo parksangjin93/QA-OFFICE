@@ -93,7 +93,7 @@ def line_diff(new_lines, setting_lines):
 
 def _selftest():
     here = Path(__file__).resolve().parent
-    log = Path(r"C:\Users\HW-RACK\Desktop\log")
+    log = Path(r"C:\qa-bench\log")      # 회사 PC: duts.yaml 의 log_dir 상위
     cases = [   # 실제로 있었던 3건: (장비, 실행 폴더, TC, 그때 잘못 생긴 파일이 setting.ini 보다 많았던 줄 수)
         ("vmc8pro", log / "VMC8PRO" / "2026-12-07-14시29분37초", "V15", 2),
         ("crx3212", log / "CRX3212" / "2026-12-08-11시02분50초", "N04", 63),

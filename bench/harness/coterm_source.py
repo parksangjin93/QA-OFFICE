@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .logsource import KmsgSplicer, LogLine, LogSource
+from .logsource import BOOT_MARK_RE, KmsgSplicer, LogLine, LogSource, format_line
 
 COTERM_LINE_RE = re.compile(r"^\[(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3})\] ?(.*)$")
 
@@ -91,6 +91,7 @@ class CotermLogSource(LogSource):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._splicer = KmsgSplicer()
+        self._boot_t = time.monotonic()
 
     @property
     def artifact(self) -> Path | None:
@@ -167,14 +168,18 @@ class CotermLogSource(LogSource):
             time.sleep(self.poll_interval)
 
     def _emit(self, rec: str) -> None:
-        if self._run_fh is not None:
-            self._run_fh.write(rec + "\n")
-            self._run_fh.flush()
         m = COTERM_LINE_RE.match(rec)
         body = m.group(7) if m else rec
         # CoTerm 은 한 줄 안에 단독 \r 로 덮어쓴 내용을 남길 수 있다. 마지막 조각만 본문으로 쓴다.
         if "\r" in body:
             body = body.split("\r")[-1]
+        if BOOT_MARK_RE.search(body):
+            self._boot_t = time.monotonic()
+        if self._run_fh is not None:
+            # 실행 폴더의 uart.log 는 랙 하네스와 같은 형식(시각 | 경과 | 출처 | 본문)으로 남긴다.
+            # 그래야 evid.py, loglines.py 같은 랙 도구와 검증2 가 그대로 읽는다.
+            self._run_fh.write(format_line(time.time(), time.monotonic() - self._boot_t, body) + "\n")
+            self._run_fh.flush()
         for piece in self._splicer.feed(body):
             self._route(LogLine(time.monotonic(), piece, rec))
 
