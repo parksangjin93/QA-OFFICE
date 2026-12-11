@@ -331,6 +331,29 @@ def act_verify_request(body):
         REQ_LABEL[step], device or "장비 지정 없음")}
 
 
+def act_job_remove(body):
+    """현황판에서 줄을 지운다. 파일을 없애지 않고 검토함 archive\\jobs\\ 로 옮긴다(작업 폴더 work\\ 와 초안은 그대로).
+    검증이 요청됐거나 도는 중인 작업은 옮기지 않는다."""
+    jid = str(body.get("job") or "")
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
+        raise ValueError("작업 id 형식이 아닙니다")
+    src = os.path.join(BASE, "queue", jid + ".json")
+    job = json.loads(read_text(src))
+    if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함"):
+        raise Refused("검증이 요청됐거나 도는 중이라 지울 수 없습니다. 요청을 취소하거나 끝난 뒤에 지우세요.")
+    if (job.get("steps") or {}).get("review") == "진행 중":
+        raise Refused("리뷰가 도는 중이라 지울 수 없습니다.")
+    dst_dir = os.path.join(BASE, "archive", "jobs")
+    os.makedirs(dst_dir, exist_ok=True)
+    job["removedAt"] = now_iso()
+    dst = os.path.join(dst_dir, jid + ".json")
+    if os.path.exists(dst):
+        dst = os.path.join(dst_dir, "%s_%s.json" % (jid, datetime.now().strftime("%Y%m%d%H%M%S")))
+    write_atomic(dst, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    os.remove(src)
+    return {"ok": True, "message": "현황판에서 지웠습니다. 작업 파일은 검토함 archive\\jobs 로 옮겼습니다."}
+
+
 def _job_row(job):
     """일감별 현황판 한 줄. 단계마다 지금 상태와, 검증은 결과 건수까지."""
     steps = job.get("steps") or {}
@@ -1261,6 +1284,7 @@ ACTIONS = {
     "/api/unpost": act_unpost,
     "/api/verify-request": act_verify_request,
     "/api/verify-ack": act_verify_ack,
+    "/api/job-remove": act_job_remove,
 }
 
 
