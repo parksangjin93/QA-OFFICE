@@ -487,9 +487,11 @@ def load_pipeline(out):
         js = status.get(r.get("issueKey")) or {}
         r["jiraStatus"] = js.get("status")
         # Jira 가 완료여도 검증에서 실패·반박이 나왔거나 확인이 필요한 줄은 남긴다. 마지막 단계까지 끝나면 숨긴다.
-        bad = (((r.get("verify1") or {}).get("counts") or {}).get("실패")
-               or ((r.get("verify1") or {}).get("counts") or {}).get("확인 필요")
-               or ((r.get("verify2") or {}).get("counts") or {}).get("반박") or r.get("now") == "확인 필요"
+        # 검증2 까지 끝난 뒤의 실패·반박은 needAck(확인함을 누르기 전까지 남음)로 다룬다.
+        # 검증1 에 실패가 있는데 검증2 가 아직이면 남긴다.
+        v1bad = (((r.get("verify1") or {}).get("counts") or {}).get("실패")
+                 or ((r.get("verify1") or {}).get("counts") or {}).get("확인 필요"))
+        bad = ((v1bad and (r.get("steps") or {}).get("verify2") != "완료") or r.get("now") == "확인 필요"
                or (r.get("request") or {}).get("state") in ("요청됨", "시작함", "멈춤")
                or r.get("needAck"))
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
