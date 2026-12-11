@@ -1342,6 +1342,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "review.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path in ("/me", "/me.html"):
+                with open(os.path.join(HERE, "me.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
             if url.path in ("/office", "/office.html"):
                 with open(os.path.join(HERE, "office.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")

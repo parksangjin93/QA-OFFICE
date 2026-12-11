@@ -122,6 +122,15 @@ h1,h2{margin:0}
     if (x.status !== 200) { document.body.insertAdjacentHTML('afterbegin', '<p style="padding:16px;color:#c8323a">office_config.json 을 읽지 못했습니다. 서버 창을 확인하세요.</p>'); throw new Error('office-config ' + x.status); }
     return JSON.parse(x.responseText);
   })();
+  // 개인(직무 외) 캐릭터와 방은 사무실 화면에 그리지 않는다. 따로 /me 에서만 본다(2026-12-11).
+  var HIDE_GROUP = 'personal';
+  CFG.agents = CFG.agents.filter(function (a) { return a.group !== HIDE_GROUP; });
+  (function () {
+    var gone = CFG.rooms.filter(function (m) { return m.group === HIDE_GROUP; })[0];
+    CFG.rooms = CFG.rooms.filter(function (m) { return m.group !== HIDE_GROUP; });
+    var rest = CFG.rooms.filter(function (m) { return m.title === '휴게실'; })[0];
+    if (gone && rest && gone.x < rest.x) { rest.w += rest.x - gone.x; rest.x = gone.x; }   // 빈자리는 휴게실로 채운다
+  })();
   var DEFS = CFG.agents.map(function (a) { return [a.id, a.name, a.group, a.color, a.hat, a.place]; });
   var SPOTS = CFG.spots;
   var ROOMS = CFG.rooms.map(function (m) { return [m.x, m.y, m.w, m.h, m.fill, m.border, m.title, m.note || '', m.confine ? m.group : '']; });

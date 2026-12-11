@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인 예약 작업</title>
+<style>
+:root{--bg:#f6f4ef;--panel:#fff;--ink:#1b1d22;--quiet:#6b6558;--line:#e2dccf;--red:#b42318;--red-bg:#fde8e8;--ok:#1e6b34;--ok-bg:#e6f4ea;--blue:#1d4ed8;--blue-bg:#e3edff;
+  --sans:"Pretendard","Malgun Gothic",system-ui,sans-serif}
+@media (prefers-color-scheme: dark){:root{--bg:#16171a;--panel:#1f2125;--ink:#ecebe8;--quiet:#a39d90;--line:#34363c;--red:#ff8a80;--red-bg:#3a1f1f;--ok:#7fd49a;--ok-bg:#1d3326;--blue:#9db8ff;--blue-bg:#1e2a44}}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans)}
+.wrap{max-width:900px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:22px}
+.quiet{color:var(--quiet);font-size:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chip{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--line)}
+.chip.warn{background:var(--red-bg);color:var(--red)}.chip.ok{background:var(--ok-bg);color:var(--ok)}.chip.work{background:var(--blue-bg);color:var(--blue)}
+.btn{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;background:transparent;font:inherit;cursor:pointer}
+pre{margin:0;white-space:pre-wrap;font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--quiet)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row" style="justify-content:space-between">
+    <h1>개인 예약 작업</h1>
+    <span class="quiet" id="when"></span>
+  </div>
+  <span class="quiet">사무실 화면에는 나오지 않는 개인(직무 외) 작업입니다. 이 PC 에서만 열립니다.</span>
+  <div class="card" id="todo" hidden></div>
+  <div id="cards" style="display:flex;flex-direction:column;gap:14px"></div>
+</div>
+<script>
+'use strict';
+var CFG = null;
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function chip(state) {
+  var cls = { '확인 필요': 'warn', '작업 중': 'work', '대기': 'ok' }[state] || '';
+  return el('span', 'chip ' + cls, state || '상태 없음');
+}
+async function load() {
+  if (!CFG) CFG = await (await fetch('/api/office-config')).json();
+  var data = await (await fetch('/api/status')).json();
+  var mine = CFG.agents.filter(function (a) { return a.group === 'personal'; });
+  var box = document.getElementById('cards'); box.textContent = '';
+  mine.forEach(function (a) {
+    var s = (data.agents || {})[a.id] || {};
+    var c = el('div', 'card');
+    var head = el('div', 'row'); head.style.justifyContent = 'space-between';
+    head.appendChild(el('h2', null, a.name)).style.cssText = 'margin:0;font-size:18px';
+    head.appendChild(chip(s.state));
+    c.appendChild(head);
+    c.appendChild(el('span', 'quiet', a.place || ''));
+    if (s.doing) c.appendChild(el('div', null, s.doing)).style.whiteSpace = 'pre-line';
+    if (s.last) c.appendChild(el('div', null, '최근: ' + s.last));
+    if ((s.lastLines || []).length) c.appendChild(el('pre', null, s.lastLines.join('\n')));
+    var links = el('div', 'row');
+    (s.links || []).forEach(function (k) {
+      if (k.url) { var x = el('a', 'btn', k.label); x.href = k.url; x.target = '_blank'; x.rel = 'noopener'; links.appendChild(x); }
+      else if (k.open) {
+        var b = el('button', 'btn', k.label); b.type = 'button';
+        b.onclick = function () { fetch('/api/open-local', { method: 'POST', body: JSON.stringify({ id: k.open, n: k.n }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } }); };
+        links.appendChild(b);
+      }
+    });
+    if (links.childNodes.length) c.appendChild(links);
+    if (s.updatedAt) c.appendChild(el('span', 'quiet', '갱신 ' + String(s.updatedAt).slice(0, 16).replace('T', ' ')));
+    box.appendChild(c);
+  });
+  var td = data.todo, t = document.getElementById('todo');
+  if (td) {
+    t.hidden = false; t.textContent = '';
+    var line = el('div', null, td.total ? '오늘 할 일 ' + td.done + '/' + td.total + (td.late ? ' · 안 됨 ' + td.late : '') : '오늘 할 일 없음');
+    line.style.fontWeight = '700'; if (td.late) line.style.color = 'var(--red)';
+    t.appendChild(line);
+  }
+  document.getElementById('when').textContent = new Date().toTimeString().slice(0, 5) + ' 기준';
+}
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>
