@@ -49,7 +49,7 @@ pdu:
 
 defaults:
   baudrate: 115200
-  login_user: ""      # 랙 값은 비움. 장비 로그인 계정
+  login_user: "root"  # 회사 PC 장비 로그인 계정
   boot_done_pattern: '\(LogWriter\) BOOT'
   # 2026-10-01에 harness/dut.py 쪽 클래스 기본값은 180->300 상향했지만
   # 여기(yaml) 값이 그걸 덮어써서 실제로는 계속 180이 적용되고 있었다
@@ -110,6 +110,7 @@ defaults:
 #   pdu_channel: ACC 채널. 하네스는 이 채널 하나만 건드린다(conftest.py 에서 막음). VCC 채널은 건드리지 않는다.
 #   pdu_alias  : CoTerm 전원 탭의 채널 별칭. 시작 전에 대조해서 다르면 시작하지 않는다.
 # CRX·TRX·VMC·XVM 콘솔과 COM40 릴레이는 두 번째 CoTerm 이 쥐고 있다. 그 CoTerm 의 HTTP 포트를 8768 로 둔다.
+# CH4 는 VMC8PRO 와 TRX3208 이 같이 쓴다. 두 장비를 동시에 돌리지 않는다(한쪽 ACC 사이클이 다른 쪽도 끈다).
 # 장비 로그인 계정은 defaults.login_user, 비밀번호는 config/secrets.yaml 에 사용자가 직접 넣는다.
 duts:
   - name: crx3212
@@ -127,15 +128,15 @@ duts:
     coterm_url: "http://127.0.0.1:8768/mcp"
     pdu_url: "http://127.0.0.1:8768/mcp/PDU"
     pdu_channel: 4
-    pdu_alias: "VMC8PRO ACC"
+    pdu_alias: "VMC8PRO"          # CH4 는 TRX3208 ACC 도 같이 물려 있다(2026-12-11). 이 장비 ACC 를 끊으면 TRX3208 도 같이 꺼진다
   - name: trx3208
     product: TRX
     serial_port: "COM3"
     log_dir: "C:/qa-bench/log/TRX3208"
     coterm_url: "http://127.0.0.1:8768/mcp"
     pdu_url: "http://127.0.0.1:8768/mcp/PDU"
-    pdu_channel: 6
-    pdu_alias: "TRX3208 ACC"
+    pdu_channel: 4                # 2026-12-11: CH6 릴레이가 표시등만 켜지고 딸깍 소리 없이 ACC 를 못 넣어서, ACC 를 VMC8PRO 와 같은 CH4 로 옮김
+    pdu_alias: "TRX3208"          # CoTerm 의 CH4 별칭에 TRX3208 이 들어가야 시작한다(배선을 옮긴 뒤 별칭도 바꿨는지 확인하는 장치)
   - name: xvm508
     product: XVM
     serial_port: "COM5"

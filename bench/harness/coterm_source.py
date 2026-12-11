@@ -111,10 +111,13 @@ class CotermLogSource(LogSource):
                                     "CoTerm 에서 그 콘솔 탭을 여세요.")
         if not c.get("connected"):
             raise CotermUnavailable(f"{self.port} 이 CoTerm 에서 연결 끊김 상태입니다.")
-        if not c.get("log_path"):
+        # log_path 는 로그를 끈 뒤에도 마지막 파일을 가리킨다. 켜져 있는지는 logging 으로 본다.
+        if not c.get("logging"):
             self.client.call("console_log", {"port": self.port, "on": True})
             self._started_logging = True
             c = self._console() or {}
+            if not c.get("logging"):
+                raise CotermUnavailable(f"{self.port} 의 CoTerm 로그를 켜지 못했습니다.")
         path = c.get("log_path")
         if not path:
             raise CotermUnavailable(f"{self.port} 의 CoTerm 로그 파일 경로를 얻지 못했습니다.")
