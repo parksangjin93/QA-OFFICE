@@ -173,7 +173,7 @@ def sync_back(base, local, job_path, jid, step):
 
 
 PIN_FILES = ("verify_report.py", "verify1_prompt.md", "verify2_prompt.md",
-             "rack_fw_method.md", "rack_harness_method.md", "rack_capabilities.md")
+             "bench_fw_method.md", "bench_harness_method.md", "rack_capabilities.md")
 
 
 def sha256(path):
@@ -251,7 +251,7 @@ def main():
             print("%s 실행 인자: %s" % (LABEL[st], " ".join(str(a) for a in (extra.get(st) or [] if isinstance(extra, dict) else extra))))
             if not os.path.isfile(os.path.join(base, "tools", st + "_prompt.md")):
                 print("  지시문 파일 없음: tools\\%s_prompt.md" % st)
-        for name in ("rack_fw_method.md", "rack_harness_method.md"):
+        for name in ("bench_fw_method.md", "bench_harness_method.md"):
             print("%s: %s" % (name, "있음" if os.path.isfile(os.path.join(base, "tools", name)) else "없음 (검증1 이 멈춘다)"))
         pin = conf.get("pin") or {}
         print("tools 파일 sha256 (설정의 pin 에 적으면 바뀌었을 때 시작하지 않는다):")
