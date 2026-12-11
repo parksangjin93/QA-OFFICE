@@ -3,3 +3,4 @@ bench/artifacts/
 bench/runs.db
 **/__pycache__/
 bench/config/secrets.yaml
+.venv/
