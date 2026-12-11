@@ -101,7 +101,7 @@ class CotermConsole:
             self._started = False
 
     def _send_raw(self, text: str):
-        size, gap = (1, 0.05) if len(text) <= 32 else (16, 0.02)
+        size, gap = (1, 0.05) if len(text) <= 32 else (8, 0.03)   # 16자·20ms 는 3번 중 1번 응답을 놓쳤다(2026-12-11 crx3212)
         for i in range(0, len(text), size):
             self._call("console_send", {"port": self.port, "text": text[i:i + size], "newline": False})
             time.sleep(gap)

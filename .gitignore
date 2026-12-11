@@ -4,3 +4,7 @@ bench/runs.db
 **/__pycache__/
 bench/config/secrets.yaml
 .venv/
+stage/
+backup/
+results/
+nettest/

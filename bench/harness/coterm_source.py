@@ -191,8 +191,8 @@ class CotermLogSource(LogSource):
     # 짧은 입력(로그인 계정·비밀번호 등)은 한 글자씩 천천히 보낸다.
     SHORT_LEN = 32
     SHORT_GAP_S = 0.08
-    CHUNK = 16
-    CHUNK_GAP_S = 0.02
+    CHUNK = 8                 # 16자·20ms 는 3번 중 1번 놓침, 8자·30ms 는 놓친 적 없음(2026-12-11 crx3212)
+    CHUNK_GAP_S = 0.03
 
     def write(self, data: str) -> None:
         if len(data) <= self.SHORT_LEN:
