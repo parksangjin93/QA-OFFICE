@@ -9,7 +9,7 @@
     {"product": "XVD-302", "variant": "VZ", "uart": "COM30", "adb": "0014441", "pdu": "COM11", "ch": 1},
     {"product": "IX3000", "uart": "COM10", "adb": null, "pdu": "COM11", "ch": 4},
     {"product": "CRX3212", "uart": "COM6", "adb": null, "pdu": "COM40", "ch": 2},
-    {"product": "TRX3208", "uart": "COM3", "adb": null, "pdu": "COM40", "ch": 6},
+    {"product": "TRX3208", "uart": "COM3", "adb": null, "pdu": "COM40", "ch": 4, "note": "2026-12-11 CH6 릴레이 불량(표시등만 켜지고 접점이 안 붙음)으로 ACC 를 VMC8PRO 와 같은 CH4 로 옮김. 둘을 동시에 돌리지 않는다"},
     {"product": "XVM508", "uart": "COM5", "adb": null, "pdu": "COM40", "ch": 8},
     {"product": "VMC8PRO", "uart": "COM4", "adb": null, "pdu": "COM40", "ch": 4}
   ]
