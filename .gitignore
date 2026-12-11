@@ -8,3 +8,5 @@ stage/
 backup/
 results/
 nettest/
+fw_restore/
+qa_base/

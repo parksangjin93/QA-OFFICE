@@ -221,10 +221,122 @@ def cmd_install(name, img_path):
             srv.shutdown()
 
 
+# ---------------------------------------------------------------- XVD-302 (adb 방식)
+# 2026-12-11 사용자 안내: adb push XVD-302_<버전>.img /mnt/mmc0/program/ 후 adb reboot. 이미지가 580~810MB 라
+# 전송이 끊기면 반쪽 파일이 남을 수 있으니, 임시 이름으로 넣고 md5 를 대조한 뒤에만 program 폴더로 옮기고 재부팅한다.
+# XVD-302 에서 실제로 해 본 적은 없다(첫 실행 때 지켜본다).
+import subprocess
+
+ADB = r"C:\adb\adb.exe"
+ADB_DUTS = {  # 장비 이름: (adb 시리얼, 이미지 이름 머리, X 이미지 여부)
+    "xvd302_xt": ("0013605", "XVD-302_", False),
+}
+XVD_INI = ("/mnt/user0/config/setting.ini", "/mnt/mmc0/config/setting.ini")
+XVD_CFG_DIRS = ("/mnt/user0/config", "/mnt/mmc0/config")
+
+
+def adb(serial, *args, timeout=120):
+    r = subprocess.run([ADB, "-s", serial, *args], capture_output=True, timeout=timeout)
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+def adb_sh(serial, cmd, timeout=60):
+    return adb(serial, "shell", cmd, timeout=timeout)[1]
+
+
+def xvd_state(serial):
+    out = adb_sh(serial, "cat /version; " + "; ".join(f"md5sum {f} 2>/dev/null; wc -l < {f} 2>/dev/null" for f in XVD_INI)
+                 + "; df -m /mnt/mmc0 | tail -1")
+    d = {"version": "", "ini": {}, "sd": ""}
+    lines = [x.strip() for x in out.splitlines() if x.strip()]
+    for i, t in enumerate(lines):
+        if t.startswith("VERSION="):
+            d["version"] = t.split("=", 1)[1]
+        for f in XVD_INI:
+            if t.endswith(f):
+                d["ini"][f] = {"md5": t.split()[0], "lines": lines[i + 1] if i + 1 < len(lines) else ""}
+        if "/mnt/mmc0" in t and "%" in t:
+            d["sd"] = t
+    files = adb_sh(serial, "; ".join(f"for f in $(ls -A {x}); do echo {x} $f; done" for x in XVD_CFG_DIRS))
+    d["files"] = sorted({x.strip() for x in files.splitlines() if x.strip().startswith("/mnt/")})
+    return d
+
+
+def xvd_install(name, img_path):
+    serial, prefix, want_x = ADB_DUTS[name]
+    src = Path(img_path)
+    if not src.name.startswith(prefix) or src.stem.endswith("X") != want_x:
+        raise SystemExit(f"이 장비에 맞지 않는 이미지: {name} <- {src.name}")
+    want_ver = src.stem[len(prefix):]
+    md5 = md5_file(src)
+    size_mb = src.stat().st_size // 1048576 + 1
+    res = {"dut": name, "image": str(src), "md5": md5, "start": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": False}
+    tmp = "/mnt/mmc0/.bench_dl.tmp"
+    try:
+        res["pre"] = xvd_state(serial)
+        say("설치 전:", res["pre"]["version"])
+        adb_sh(serial, f"rm -f {tmp} /mnt/mmc0/program/*.img; sync")
+        free = adb_sh(serial, "df -m /mnt/mmc0 | tail -1").split()
+        if len(free) >= 4 and free[3].isdigit() and int(free[3]) < size_mb + 100:
+            raise SystemExit(f"SD 여유 {free[3]}MB 가 이미지 {size_mb}MB 보다 모자람 -> 설치 안 함")
+        say(f"push 시작 ({size_mb}MB)")
+        rc, out = adb(serial, "push", str(src), tmp, timeout=3600)
+        say("  push:", out.strip().splitlines()[-1] if out.strip() else rc)
+        got = adb_sh(serial, f"md5sum {tmp}", timeout=600).split()
+        if not got or got[0] != md5:
+            adb_sh(serial, f"rm -f {tmp}; sync")
+            raise SystemExit(f"md5 불일치({got[:1]} != {md5}) -> 설치 안 함 (장비는 그대로)")
+        adb_sh(serial, f"mv {tmp} /mnt/mmc0/program/{src.name}; sync")
+        say("md5 일치, program 폴더로 옮김. adb reboot")
+        adb(serial, "reboot", timeout=30)
+        end, ver = time.time() + 1800, ""
+        while time.time() < end:            # 설치 중 재부팅이 여러 번 있을 수 있다. 버전이 바뀌고 잠잠해질 때까지 본다
+            time.sleep(20)
+            rc, _ = adb(serial, "get-state", timeout=15)
+            if rc != 0:
+                continue
+            ver = adb_sh(serial, "cat /version", timeout=20).strip().replace("VERSION=", "")
+            if ver == want_ver:
+                time.sleep(60)
+                if adb_sh(serial, "cat /version", timeout=20).strip().replace("VERSION=", "") == want_ver:
+                    break
+        res["post"] = xvd_state(serial)
+        say("설치 후:", res["post"]["version"])
+        adb_sh(serial, "rm -f /mnt/mmc0/program/*.img; sync")
+        res["ok"] = res["post"]["version"] == want_ver
+        print("RESULT", "OK" if res["ok"] else "FAIL", res["post"]["version"])
+    finally:
+        res["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        RESULTS.mkdir(exist_ok=True)
+        (RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}_{src.name}.json").write_text(
+            json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 if __name__ == "__main__":
     act, name = sys.argv[1], sys.argv[2]
+    if name in ADB_DUTS:
+        serial = ADB_DUTS[name][0]
+        if act in ("state", "backup"):
+            d = xvd_state(serial)
+            if act == "backup":
+                d["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                save(name, "state", d)
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        elif act == "check":
+            ref = json.loads((BACKUP / f"{name}_state.json").read_text(encoding="utf-8"))
+            d = xvd_state(serial)
+            diff = [f"{f} md5 {ref['ini'].get(f, {}).get('md5')} -> {v.get('md5')}" for f, v in d["ini"].items()
+                    if v.get("md5") != ref["ini"].get(f, {}).get("md5")]
+            new = sorted(set(d["files"]) - set(ref["files"])); gone = sorted(set(ref["files"]) - set(d["files"]))
+            diff += (["새로 생긴 파일: " + ", ".join(new)] if new else []) + (["없어진 파일: " + ", ".join(gone)] if gone else [])
+            say(f"버전: 백업 때 {ref['version']}, 지금 {d['version']}")
+            print("RESULT", "OK" if not diff else "DIFF", "| " + " / ".join(diff) if diff else "")
+            sys.exit(0 if not diff else 1)
+        elif act == "install":
+            xvd_install(name, sys.argv[3])
+        sys.exit(0)
     if name not in PREFIX:
-        raise SystemExit(f"FW 교체 대상 장비가 아님: {name} (가능: {', '.join(PREFIX)})")
+        raise SystemExit(f"FW 교체 대상 장비가 아님: {name} (가능: {', '.join(list(PREFIX) + list(ADB_DUTS))})")
     {"state": lambda: cmd_state(name), "backup": lambda: cmd_backup(name),
      "check": lambda: sys.exit(0 if cmd_check(name) else 1),
      "install": lambda: cmd_install(name, sys.argv[3])}[act]()
