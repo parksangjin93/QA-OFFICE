@@ -6,7 +6,7 @@
   },
   "devices": [
     {"product": "XVD-302", "variant": "XT", "uart": "COM24", "adb": "0013605", "pdu": "COM11", "ch": 1},
-    {"product": "XVD-302", "variant": "VZ", "uart": "COM31", "adb": "0014441", "pdu": "COM11", "ch": 1},
+    {"product": "XVD-302", "variant": "VZ", "uart": "COM30", "adb": "0014441", "pdu": "COM11", "ch": 1},
     {"product": "IX3000", "uart": "COM10", "adb": null, "pdu": "COM11", "ch": 4},
     {"product": "CRX3212", "uart": "COM6", "adb": null, "pdu": "COM40", "ch": 2},
     {"product": "TRX3208", "uart": "COM3", "adb": null, "pdu": "COM40", "ch": 6},
