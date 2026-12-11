@@ -44,7 +44,7 @@ def snapshot(tag):
     ver = dut.shell("grep -m1 RecorderFWVersion /tmp/system/actual_setting.ini 2>/dev/null; "
                     "cat /etc/version 2>/dev/null | head -1", check=False)
     md5 = dut.shell("md5sum /mnt/user0/config/setting.ini", check=False)
-    files = dut.shell("ls /mnt/user0/config", check=False)
+    files = dut.shell("ls --color=never /mnt/user0/config", check=False)
     out = {"ver": ver[1].strip()[:120], "md5": (md5[1].strip().split() or [""])[0], "files": " ".join(files[1].split())}
     print(f"[{tag}] {out}")
     return out
