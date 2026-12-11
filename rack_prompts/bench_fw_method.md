@@ -12,6 +12,7 @@
 | trx3208 | TRX3208 | 1.3.0.RC7 | `C:\qa-bench\fw_restore\TRX3208_1.3.0.RC7.img` | cfb2e8a877918417e7846078eb733785 | COM40 CH4 (VMC8PRO 와 같이) |
 
 - xvm508 은 FW 교체 방법이 아직 없다. xvm508 검증1 은 FW 를 올리지 않고 멈춘다.
+- xvd302_xt (XVD-302 XT, adb 0013605, 콘솔 COM24) 는 아래 "XVD-302 (adb)" 방법으로 올린다. 아직 실제로 해 본 적이 없다.
 - vmc8pro 는 검증1 장비가 아니다. 다만 trx3208 과 ACC 를 같이 쓰므로, trx3208 을 ACC 로 재부팅하면 vmc8pro 도 같이 재부팅된다. vmc8pro 를 따로 건드리지 않는다.
 - 원복 이미지는 fs2 의 정식 RC 폴더에서 복사해 둔 것이다(2026-12-11, md5 대조함).
 
@@ -52,3 +53,21 @@ $env:PYTHONIOENCODING='utf-8'
 ## 시간
 
 - 받기 + 설치 + 재부팅: 장비 한 대에 약 6~15분(랙 기준). 회사 PC 에서 아직 재지 않았다.
+
+## XVD-302 (adb)
+
+- 2026-12-11 사용자 안내 방식: `adb push XVD-302_<버전>.img /mnt/mmc0/program/` 후 `adb reboot`. SD 는 `/mnt/mmc0`, `program` 폴더가 있다.
+- 이미지가 580~810MB 라 전송이 끊기면 반쪽 파일이 남을 수 있다. 그래서 도구는 SD 의 임시 이름으로 넣고, md5 를 PC 이미지와 대조한 뒤에만 `program` 폴더로 옮기고 재부팅한다. md5 가 다르면 지우고 설치하지 않는다(장비는 그대로).
+- SD 여유가 이미지 크기 + 100MB 보다 작으면 설치하지 않는다(2026-12-11 여유 약 1.2GB).
+- 이미지: 커밋 빌드는 검토함 복사본 `fw\<일감 번호>\` 의 `XVD-302_<sha6>_<날짜>.img`. xvd302_xt 에는 끝에 X 가 **없는** 이미지를 쓴다(장비 버전이 `8d5a65_261208` 처럼 X 없음). X 이미지는 XVD-302X 용이다.
+- 설치 확인: 재부팅 뒤 `cat /version` 이 `VERSION=<sha6>_<날짜>` 로 바뀌고 1분 뒤에도 같으면 끝난 것으로 본다(최대 30분).
+- 명령:
+  ```
+  cd C:\qa-bench\tools
+  ..\.venv\Scripts\python -u bench_fwswap.py state   xvd302_xt
+  ..\.venv\Scripts\python -u bench_fwswap.py backup  xvd302_xt
+  ..\.venv\Scripts\python -u bench_fwswap.py install xvd302_xt <이미지 전체 경로>
+  ..\.venv\Scripts\python -u bench_fwswap.py check   xvd302_xt
+  ```
+- 전원: XVD-302 ACC 는 COM11 릴레이 CH1 (사용자 확인 2026-12-11). CoTerm(XVD 쪽, 8767) 전원 탭의 CH1 별칭은 아직 "OBD PRO" 로 돼 있다. FW 교체는 adb reboot 를 써서 릴레이를 건드리지 않는다.
+- 끝나도 되돌리지 않는다(회사 PC 공통).

@@ -204,6 +204,40 @@ def to_markdown(step, job, res, counts, at):
     return "\n".join(lines) + "\n"
 
 
+# XVD-302 는 머지 빌드 폴더가 아니라 CI 산출물 폴더에 커밋별로 쌓인다:
+#   <여기>\\<시각>_<sha 6자리>_<날짜>_p<파이프라인>\\FW\\XVD-302_<sha6>_<날짜>.img (X 붙은 것은 XVD-302X)
+XVD_ARTIFACTS = r"\\fs2\PROJECT_ds1\202503_XVD-302\400_FW\30_Release\gitlab_artifacts"
+
+
+def _xvd_firmware(job):
+    sha6 = str(job.get("sha") or "")[:6]
+    if len(sha6) < 6:
+        return []
+    out = []
+    try:
+        dirs = sorted(d for d in os.listdir(XVD_ARTIFACTS) if ("_%s_" % sha6) in d)
+    except OSError:
+        return []
+    for d in dirs[-1:]:                       # 같은 커밋이 여러 번 빌드됐으면 가장 최근 것
+        folder = os.path.join(XVD_ARTIFACTS, d, "FW")
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if not (name.startswith("XVD-302_") and name.endswith(".img")):
+                continue
+            product = "XVD-302X" if name[:-4].endswith("X") else "XVD-302"
+            if product not in (job.get("products") or []):
+                continue
+            path = os.path.join(folder, name)
+            st = os.stat(path)
+            out.append({"product": product, "file": path, "sizeMB": round(st.st_size / 1048576),
+                        "builtAt": datetime.fromtimestamp(st.st_mtime, KST).replace(microsecond=0).isoformat(),
+                        "releaseNote": None})
+    return out
+
+
 def find_firmware(job, base=None):
     """이 일감의 머지 빌드 펌웨어 파일을 찾는다. 찾기만 하고 장비에 올리지 않는다.
 
@@ -214,6 +248,16 @@ def find_firmware(job, base=None):
     key = job.get("issueKey")
     if not key:
         return out
+    if any(str(x).startswith("XVD-302") for x in job.get("products") or []):
+        local = os.path.join(base, "fw", key) if base else ""
+        if local and os.path.isdir(local):
+            for name in sorted(os.listdir(local)):
+                if name.startswith("XVD-302_") and name.endswith(".img"):
+                    p = os.path.join(local, name)
+                    out.append({"product": "XVD-302X" if name[:-4].endswith("X") else "XVD-302", "file": p,
+                                "sizeMB": round(os.path.getsize(p) / 1048576), "builtAt": "", "releaseNote": None})
+            return out
+        return _xvd_firmware(job)
     # 로컬로 복사해 둔 검토함이면 <검토함>\fw\<일감 번호>\ 에 이미지가 같이 와 있다. 그쪽을 먼저 본다.
     local = os.path.join(base, "fw", key) if base else ""
     for product in job.get("products") or []:
