@@ -331,6 +331,20 @@ def act_verify_request(body):
         REQ_LABEL[step], device or "장비 지정 없음")}
 
 
+def _archive_job(src, job, reason):
+    """작업 파일을 검토함 archive\\jobs\\ 로 옮긴다. work\\ 와 초안은 그대로 둔다."""
+    dst_dir = os.path.join(BASE, "archive", "jobs")
+    os.makedirs(dst_dir, exist_ok=True)
+    job["removedAt"] = now_iso()
+    job["removedWhy"] = reason
+    jid = os.path.basename(src)[:-5]
+    dst = os.path.join(dst_dir, jid + ".json")
+    if os.path.exists(dst):
+        dst = os.path.join(dst_dir, "%s_%s.json" % (jid, datetime.now().strftime("%Y%m%d%H%M%S")))
+    write_atomic(dst, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    os.remove(src)
+
+
 def act_job_remove(body):
     """현황판에서 줄을 지운다. 파일을 없애지 않고 검토함 archive\\jobs\\ 로 옮긴다(작업 폴더 work\\ 와 초안은 그대로).
     검증이 요청됐거나 도는 중인 작업은 옮기지 않는다."""
@@ -343,14 +357,7 @@ def act_job_remove(body):
         raise Refused("검증이 요청됐거나 도는 중이라 지울 수 없습니다. 요청을 취소하거나 끝난 뒤에 지우세요.")
     if (job.get("steps") or {}).get("review") == "진행 중":
         raise Refused("리뷰가 도는 중이라 지울 수 없습니다.")
-    dst_dir = os.path.join(BASE, "archive", "jobs")
-    os.makedirs(dst_dir, exist_ok=True)
-    job["removedAt"] = now_iso()
-    dst = os.path.join(dst_dir, jid + ".json")
-    if os.path.exists(dst):
-        dst = os.path.join(dst_dir, "%s_%s.json" % (jid, datetime.now().strftime("%Y%m%d%H%M%S")))
-    write_atomic(dst, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
-    os.remove(src)
+    _archive_job(src, job, "사용자 삭제")
     return {"ok": True, "message": "현황판에서 지웠습니다. 작업 파일은 검토함 archive\\jobs 로 옮겼습니다."}
 
 
@@ -467,7 +474,10 @@ def load_pipeline(out):
         counts[stage] += 1
         per.setdefault(str(job.get("config") or ""), []).append((stage, job.get("issueKey") or "일감 없음"))
         try:
-            rows.append(_job_row_request(_job_row(job), job))
+            row = _job_row_request(_job_row(job), job)
+            row["_path"] = path
+            row["_reviewing"] = (job.get("steps") or {}).get("review") in ("대기", "진행 중")
+            rows.append(row)
         except Exception:
             pass
     out["pipeline"] = counts
@@ -483,6 +493,18 @@ def load_pipeline(out):
                or (r.get("request") or {}).get("state") in ("요청됨", "시작함", "멈춤")
                or r.get("needAck"))
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
+        # Jira 에서 완료된 일감은 현황판에서 자동으로 지운다(archive\\jobs 로 옮김). 실패·반박·확인 필요가 남았거나
+        # 검증 요청·리뷰가 도는 중이면 남긴다. 그런 줄은 확인함을 누르거나 끝난 뒤 다음 갱신 때 지워진다.
+        if js.get("done") and not bad and not r.get("_reviewing"):
+            try:
+                _archive_job(r["_path"], json.loads(read_text(r["_path"])), "Jira 완료(%s) 자동 삭제" % js.get("status"))
+                r["_archived"] = True
+            except Exception:
+                pass
+    rows = [r for r in rows if not r.get("_archived")]
+    for r in rows:
+        r.pop("_path", None)
+        r.pop("_reviewing", None)
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
     try:
