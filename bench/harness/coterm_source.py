@@ -132,8 +132,14 @@ class CotermLogSource(LogSource):
         self._thread = threading.Thread(target=self._tail_loop, daemon=True, name="coterm-tail")
         self._thread.start()
 
+    # 줄바꿈 없이 끝난 조각(로그인 프롬프트 "login: ", "Password: " 등)을 이만큼 새 데이터가 없으면 한 줄로 내보낸다.
+    # 안 그러면 프롬프트가 다음 줄바꿈이 올 때까지 안 보여서, 하네스가 상태를 떠보려고 보낸 빈 줄이
+    # 빈 비밀번호로 들어가 "Login incorrect" 가 난다(2026-12-11 회사 PC trx3208 실측).
+    PARTIAL_FLUSH_S = 0.4
+
     def _tail_loop(self) -> None:
         buf = b""
+        last_growth = time.monotonic()
         while not self._stop.is_set():
             try:
                 size = self._path.stat().st_size
@@ -142,7 +148,11 @@ class CotermLogSource(LogSource):
                 continue
             if size < self._pos:
                 self._pos = 0
+            if size == self._pos and buf.strip() and time.monotonic() - last_growth >= self.PARTIAL_FLUSH_S:
+                self._emit(buf.decode("utf-8", errors="replace").rstrip("\r"))
+                buf = b""
             if size > self._pos:
+                last_growth = time.monotonic()
                 with self._path.open("rb") as f:
                     f.seek(self._pos)
                     chunk = f.read(size - self._pos)
@@ -177,8 +187,22 @@ class CotermLogSource(LogSource):
 
     # ---------- DaemonLogSource 와 같은 인터페이스 ----------
 
+    # 장비 수신 버퍼가 넘쳐 글자가 빠지는 것을 막으려고 나눠 보낸다(랙 수집기의 TX_CHUNK·TX_GAP_S 와 같은 취지).
+    # 짧은 입력(로그인 계정·비밀번호 등)은 한 글자씩 천천히 보낸다.
+    SHORT_LEN = 32
+    SHORT_GAP_S = 0.08
+    CHUNK = 16
+    CHUNK_GAP_S = 0.02
+
     def write(self, data: str) -> None:
-        self.client.call("console_send", {"port": self.port, "text": data, "newline": False})
+        if len(data) <= self.SHORT_LEN:
+            size, gap = 1, self.SHORT_GAP_S
+        else:
+            size, gap = self.CHUNK, self.CHUNK_GAP_S
+        for i in range(0, len(data), size):
+            self.client.call("console_send", {"port": self.port, "text": data[i:i + size], "newline": False})
+            if i + size < len(data):
+                time.sleep(gap)
 
     def divert(self, on: bool) -> None:
         if on:
@@ -225,3 +249,29 @@ class CotermLogSource(LogSource):
                 self._run_fh.close()
             except OSError:
                 pass
+
+
+def coterm_login(client: "CotermClient", port: str, user: str, password: str) -> None:
+    """회사 PC 장비 로그인: 엔터 → 1초 → 계정 → 1초 → 비밀번호 → 셸인지 확인.
+
+    하네스의 ensure_login 은 로그가 쏟아질 때 프롬프트를 놓치면 상태를 떠보려고 빈 줄을 보내서
+    계정·비밀번호 자리가 엇갈렸다(2026-12-11 회사 PC trx3208). 사용자가 정한 순서 그대로 보낸다.
+    이미 셸이면 계정·비밀번호는 셸 명령으로 들어가 무해하게 실패하고, 마지막 확인은 통과한다.
+    """
+    import random
+
+    def send(text):
+        client.call("console_send", {"port": port, "text": text, "newline": False})
+
+    tag = str(random.randint(100000, 999999))
+    send("\r")
+    time.sleep(1.0)
+    send(user + "\r")
+    time.sleep(1.0)
+    send(password + "\r")
+    time.sleep(3.0)
+    send(f"echo LG_{tag}_OK\r")
+    time.sleep(2.0)
+    out = client.call("console_read", {"port": port, "seconds": 5})
+    if f"LG_{tag}_OK" not in out.replace(f"echo LG_{tag}_OK", ""):
+        raise CotermUnavailable(f"{port} 로그인 확인 실패. 계정·비밀번호와 콘솔 상태를 확인하세요.")

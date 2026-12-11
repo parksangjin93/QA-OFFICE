@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from harness.coterm_source import CotermLogSource           # noqa: E402
+from harness.coterm_source import CotermLogSource, coterm_login   # noqa: E402
 from harness.dut import DutConfig, UartDut                   # noqa: E402
 from harness.pdu import PduClient, PduRelay                  # noqa: E402
 from harness.secrets import dut_password                     # noqa: E402
@@ -38,7 +38,9 @@ dut = UartDut(cfg, src, relay=relay)
 
 
 def snapshot(tag):
-    dut.ensure_login()
+    if not dut._logged_in:
+        coterm_login(src.client, cfg.serial_port, cfg.login_user, cfg.login_password)
+        dut._logged_in = True
     ver = dut.shell("grep -m1 RecorderFWVersion /tmp/system/actual_setting.ini 2>/dev/null; "
                     "cat /etc/version 2>/dev/null | head -1", check=False)
     md5 = dut.shell("md5sum /mnt/user0/config/setting.ini", check=False)
