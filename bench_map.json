@@ -1,0 +1,16 @@
+{
+  "_comment": "회사 PC 에 붙은 장비와 포트·PDU 대응표. 검증1·검증2 를 회사 PC 에서 돌릴 때 쓴다. 사용자가 2026-12-11 에 알려준 값. PDU 는 시리얼로 제어하는 릴레이(COM11, COM40)이고 CHn 은 그 릴레이의 채널 번호.",
+  "pdu": {
+    "COM11": {"note": "XVD-302 두 대와 IX3000"},
+    "COM40": {"note": "CRX3212, TRX3208, XVM508, VMC8PRO"}
+  },
+  "devices": [
+    {"product": "XVD-302", "variant": "XT", "uart": "COM24", "adb": "0013605", "pdu": "COM11", "ch": 1},
+    {"product": "XVD-302", "variant": "VZ", "uart": "COM31", "adb": "0014441", "pdu": "COM11", "ch": 1},
+    {"product": "IX3000", "uart": "COM10", "adb": null, "pdu": "COM11", "ch": 4},
+    {"product": "CRX3212", "uart": "COM6", "adb": null, "pdu": "COM40", "ch": 2},
+    {"product": "TRX3208", "uart": "COM3", "adb": null, "pdu": "COM40", "ch": 6},
+    {"product": "XVM508", "uart": "COM5", "adb": null, "pdu": "COM40", "ch": 8},
+    {"product": "VMC8PRO", "uart": "COM4", "adb": null, "pdu": "COM40", "ch": 4}
+  ]
+}
