@@ -262,6 +262,15 @@ def _job_stage(job):
 REQ_LABEL = {"verify1": "검증1", "verify2": "검증2"}
 
 
+def _verify_devices(job):
+    """이 작업을 회사 PC 에서 검증할 때 고를 수 있는 장비. bench_map.json 의 verify_devices 에서 온다."""
+    try:
+        m = json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("verify_devices") or {}
+    except Exception:
+        return []
+    return [str(x) for x in (m.get(str(job.get("config") or "")) or [])]
+
+
 def _can_start(job):
     """현황판에서 지금 시작 버튼을 눌러도 되는 검증 단계. 없으면 None."""
     steps = job.get("steps") or {}
@@ -303,13 +312,23 @@ def act_verify_request(body):
         return {"ok": True, "message": "요청을 취소했습니다."}
     if step not in REQ_LABEL:
         raise ValueError("단계가 올바르지 않습니다")
+    devices = _verify_devices(job)
+    if not devices:
+        raise Refused("이 제품은 회사 PC 검증 대상이 아닙니다.")
+    device = str(body.get("device") or "")
+    if step == "verify1":
+        if device not in devices:
+            raise Refused("검증1 장비를 골라야 합니다: %s" % ", ".join(devices))
+    else:
+        device = str((job.get("verify1") or {}).get("device") or (job.get("verifyRequest") or {}).get("device") or "")
     if _can_start(job) != step:
         raise Refused("지금은 %s 을 시작할 수 없는 상태입니다." % REQ_LABEL[step])
     if step == "verify1" and _verify1_scope(jid) == 0:
         raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
-    job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso()}
+    job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
-    return {"ok": True, "message": "%s 시작을 요청했습니다. 랙 PC 가 가져가면 진행 중으로 바뀝니다." % REQ_LABEL[step]}
+    return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다." % (
+        REQ_LABEL[step], device or "장비 지정 없음")}
 
 
 def _job_row(job):
@@ -391,17 +410,21 @@ def _job_row_request(row, job):
     req = job.get("verifyRequest") or {}
     label = REQ_LABEL.get(req.get("step"), "")
     if req.get("state") == "요청됨":
-        row["now"] = "%s 요청됨 (랙 대기)" % label
+        row["now"] = "%s 요청됨 (%s, 대기)" % (label, req.get("device") or "장비 미지정")
     elif req.get("state") == "멈춤" and (job.get("steps") or {}).get(req.get("step")) != "완료":
         row["now"] = "%s 멈춤" % label
     if req.get("state") in ("요청됨", "시작함", "멈춤"):
         row["request"] = {"step": req.get("step"), "state": req.get("state"), "at": req.get("at"),
+                          "device": req.get("device"),
                           "why": str(req.get("why") or req.get("waiting") or "")[:400]}
     can = _can_start(job)
     if can == "verify1" and _verify1_scope(str(job.get("id"))) == 0:
         can = None
         if row["now"].startswith("검증1"):
             row["now"] = "검증1 대상 없음"
+    row["devices"] = _verify_devices(job)
+    if not row["devices"]:
+        can = None
     row["canStart"] = can
     return row
 

@@ -332,21 +332,21 @@ h1,h2{margin:0}
     return chip;
   }
   var showDone = false, lastJobs = [];
-  function reqBtn(j, step, cancel) {
+  function reqBtn(j, step, cancel, device) {
     var name = step === 'verify1' ? '검증1' : '검증2';
     var b = document.createElement('button'); b.type = 'button';
-    b.textContent = cancel ? '요청 취소' : name + ' 시작';
+    b.textContent = cancel ? '요청 취소' : name + ' 시작' + (device ? ' (' + device + ')' : '');
     b.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
     b.onclick = async function () {
       if (!cancel) {
         var msg = step === 'verify1'
-          ? (j.issueKey || j.id) + ' 검증1 을 랙 PC 에서 시작합니다.\n\n랙 장비(' + (j.products || []).join(', ') + ')의 펌웨어를 커밋 빌드로 바꿔서 시험하고, 끝나면 원래 버전으로 되돌립니다. 그동안 에이징과 하네스는 돌릴 수 없습니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
-          : (j.issueKey || j.id) + ' 검증2 를 랙 PC 에서 시작합니다. 검증1 로그를 읽기만 하고 장비는 건드리지 않습니다. 시작할까요?';
+          ? (j.issueKey || j.id) + ' 검증1 을 회사 PC 의 ' + device + ' 로 시작합니다.\n\n' + device + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험하고, 끝나면 원래 버전으로 되돌립니다. 그동안 이 장비로 직접 시험할 수 없고, 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
+          : (j.issueKey || j.id) + ' 검증2 를 시작합니다. 검증1 로그를 읽기만 하고 장비는 건드리지 않습니다. 시작할까요?';
         if (!confirm(msg)) return;
       }
       b.disabled = true;
       try {
-        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: step, cancel: cancel }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: step, cancel: cancel, device: device || '' }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
         var d = await res.json();
         if (!d.ok) alert(d.message || '요청하지 못했습니다.');
       } catch (e) { alert('서버에 닿지 않습니다.'); }
@@ -407,7 +407,8 @@ h1,h2{margin:0}
         };
         now.appendChild(ab);
       }
-      if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
+      if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) { now.appendChild(reqBtn(j, 'verify1', false, dv)); });
+      else if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
       if (rq && rq.state === '요청됨') now.appendChild(reqBtn(j, rq.step, true));
     });
   }

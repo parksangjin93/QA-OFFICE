@@ -315,7 +315,11 @@ def main():
             pass
         update_request(job_path, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
         return 1
+    device = str((job.get("verifyRequest") or {}).get("device") or "")
     prompt += "\n\n===== 이번 실행 =====\n대상 작업: %s\n실행자 이름(by): %s\n검토함 폴더: %s\n" % (job["id"], by, local)
+    if device:
+        prompt += ("대상 장비: %s (bench 의 duts.yaml 이름. 검증1 은 이 장비 하나로만 한다. 다른 장비는 건드리지 않는다. "
+                   "결과의 fw 에는 이 장비에서 읽은 버전을, summary 첫머리에 장비 이름을 적는다)\n" % device)
     started = update_request(job_path, state="시작함", startedAt=now_iso(), host=socket.gethostname(), waiting="")
     started.setdefault("steps", {})[step] = "진행 중"
     started[step] = {"by": by, "startedAt": now_iso()}
@@ -360,6 +364,8 @@ def main():
     req.update(endedAt=now_iso(), exitCode=code, log=log_path)
     if steps.get(step) == "완료":
         req.update(state="끝남", why="")
+        if device and isinstance(job.get(step), dict):
+            job[step]["device"] = device
     else:
         # 결과가 기록되지 않았다. 끝난 것으로 치지 않고, 왜 멈췄는지 현황판에 보이게 한다.
         if steps.get(step) == "진행 중":
