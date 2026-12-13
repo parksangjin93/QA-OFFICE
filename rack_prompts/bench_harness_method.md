@@ -1,7 +1,7 @@
 # 회사 PC 하네스로 검증1 TC 를 돌리는 방법
 
 - 작성: 회사 PC 세션, 2026-12-11. 랙 하네스(rack_export)를 가져와 CoTerm 을 거치게 바꾼 것이다.
-- 대상 장비: crx3212, trx3208. (xvm508 은 FW 교체 방법이 없어 아직 대상이 아니다.)
+- 대상 장비: crx3212, trx3208, vmc8pro. (xvm508 은 FW 교체 방법이 없어 아직 대상이 아니다.)
 - 펌웨어 올리기·내리기는 `bench_fw_method.md` 에 있다.
 
 ## 1. 쓰는 폴더
@@ -14,15 +14,15 @@
 | 장비 정의 | `C:\qa-bench\bench\config\duts.yaml` (비밀번호 파일 `secrets.yaml` 은 열거나 출력하지 않는다) |
 | 임시 spec 만드는 스크립트 | `C:\qa-bench\tools\mkspec.py` |
 | 근거 추출 | `C:\qa-bench\tools\evid.py`, 줄 기준 읽기 `C:\qa-bench\tools\loglines.py` |
-| 실행 폴더(로그) | `C:\qa-bench\log\<CRX3212, TRX3208>\<실행 시각>\` (uart.log, events.jsonl, summary.txt) |
+| 실행 폴더(로그) | `C:\qa-bench\log\<CRX3212, TRX3208, VMC8PRO>\<실행 시각>\` (uart.log, events.jsonl, summary.txt) |
 | spec 파일을 둘 곳 | `C:\qa-bench\spec\` |
 
 ## 2. 장비 콘솔과 전원
 
 - 장비 콘솔과 PDU 릴레이는 CoTerm 이 쥐고 있다. 하네스는 `--source coterm` 으로 CoTerm 의 로컬 HTTP(8768) 를 거친다. 포트를 직접 열지 않는다.
-- CoTerm(CRX 쪽, `C:\Users\psj\Desktop\CoTerm_crx`) 이 떠 있고 콘솔 COM3·COM6 과 전원 탭(COM40)이 열려 있어야 한다. 아니면 하네스가 그 장비를 건너뛴다(skip). skip 이 나오면 멈춘다.
+- CoTerm(CRX 쪽, `C:\Users\psj\Desktop\CoTerm_crx`) 이 떠 있고 콘솔 COM3(trx3208)·COM4(vmc8pro)·COM6(crx3212) 과 전원 탭(COM40)이 열려 있어야 한다. 아니면 하네스가 그 장비를 건너뛴다(skip). skip 이 나오면 멈춘다.
 - 사람도 같은 CoTerm 창을 쓴다. 하네스가 보낸 명령은 창에 `[TX:mcp]` 로 표시된다.
-- ACC 채널: crx3212 = CH2, trx3208 = CH4(vmc8pro 와 같이 씀). 하네스는 그 장비의 ACC 채널 하나만 건드릴 수 있게 막혀 있다.
+- ACC 채널: crx3212 = CH2, trx3208 = CH4, vmc8pro = CH4(둘이 같이 씀. 한쪽 ACC 사이클이 다른 쪽도 재부팅시킨다). 하네스는 그 장비의 ACC 채널 하나만 건드릴 수 있게 막혀 있다.
 - 장비 로그인은 엔터 → 1초 → 계정 → 1초 → 비밀번호 순서다. 하네스와 도구가 알아서 한다.
 
 ## 3. 임시 spec 만들기
