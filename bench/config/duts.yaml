@@ -145,3 +145,22 @@ duts:
     pdu_url: "http://127.0.0.1:8768/mcp/PDU"
     pdu_channel: 8
     pdu_alias: "XVM508 ACC"
+  # IX3000 (2026-12-14 추가). 랙에 없는 장비라 이 항목과 IX3000 쪽 하네스 수정은 회사 PC 에서 한다.
+  # 콘솔 COM10 과 릴레이 COM11 은 첫 번째 CoTerm(8767)이 쥐고 있다. CH4 = "IX3000 ACC". CH5(VCC)는 건드리지 않는다.
+  # 앱 프로세스 이름이 dvr_app 이 아니라 dr_app 이다. 부팅/종료 표시((LogWriter) BOOT / SHUTDOWN)는 같다.
+  - name: ix3000
+    product: IX
+    serial_port: "COM10"
+    log_dir: "C:/qa-bench/log/IX3000"
+    coterm_url: "http://127.0.0.1:8767/mcp"
+    pdu_url: "http://127.0.0.1:8767/mcp/PDU"
+    pdu_channel: 4
+    pdu_alias: "IX3000 ACC"
+    app_process: dr_app
+    shutdown_timeout_s: 240       # ACC 를 끊고 종료 표시까지 1분 반~2분 걸린다(2026-12-14 실측). 기본 150 은 빠듯하다
+    # IX3000 은 로그 문구가 CRX 계열과 다르다(2026-12-14 실측: ACC 끊음 → 약 84초 뒤 SHUTDOWN → 8초 뒤 앱 종료 → 3초 뒤 재시작 표시,
+    # ACC 를 다시 넣으면 6초 안에 U-Boot, 약 12초 뒤 BOOT).
+    acc_remove_pattern: '\(MICOM\) ACC Remove'
+    app_exit_pattern: 'dr_app is terminated'
+    power_down_pattern: 'reboot: Restarting system'
+    loader_pattern: 'U-Boot 20'

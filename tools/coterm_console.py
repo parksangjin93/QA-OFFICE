@@ -153,12 +153,18 @@ class CotermConsole:
         out = self.sh("echo LOGIN_CHECK", 8, quiet=True)
         return out is not None and "LOGIN_CHECK" in "\n".join(out)
 
-    def login(self, timeout=60):
-        """엔터 → 1초 → 계정 → 1초 → 비밀번호 → 확인. 이미 셸이면 그대로."""
+    def login(self, timeout=90):
+        """빈 엔터로 자리 정리(6초) → 엔터 → 1초 → 계정 → 1초 → 비밀번호 → 3초 → 확인.
+
+        확인용 echo 를 로그인 전에 먼저 보내지 않는다. 로그인 프롬프트에서 보내면 그 글자가 계정 자리에 들어가고
+        Password: 가 걸린 채로 남아서, 뒤에 보내는 계정·비밀번호가 한 칸씩 밀린다(2026-12-14 ix3000).
+        처음과 실패 뒤에 빈 엔터를 보내고 6초 쉬어서, 걸려 있는 Password: 를 "Login incorrect" 로 털어 낸다.
+        이미 셸이면 계정·비밀번호는 없는 명령으로 무해하게 실패하고 마지막 확인은 통과한다.
+        """
         end = time.time() + timeout
-        if self._logged_in():
-            return True
         while time.time() < end:
+            self._send_raw("\r")
+            time.sleep(6.0)
             self._send_raw("\r")
             time.sleep(1.0)
             self._send_raw(self.user + "\r")

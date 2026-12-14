@@ -287,8 +287,9 @@ class OfflineDut(Dut):
     #   'MICOM_ACC_CHANGE' 나 카운트다운으로 옮길 것.
     #   (live 모드는 action_buf 가 보존하므로 영향 없다)
     ANCHORS = {
-        "POWER_CYCLE": r"Loader Start",
-        "ACC_CYCLE": r"\(micom\) ACC Remove",
+        # IX3000 은 "U-Boot 20", "(MICOM) ACC Remove" 로 찍힌다(2026-12-14 회사 PC 에서 추가)
+        "POWER_CYCLE": r"Loader Start|U-Boot 20",
+        "ACC_CYCLE": r"\((?:micom|MICOM)\) ACC Remove",
         "SOFT_CYCLE": r"Record\[INT\] Status Change : \[Off\]",
         "HARD_REBOOT": r"Stopping DHCP server",
     }
@@ -755,7 +756,7 @@ class UartDut(Dut):
                   "'dvr_app is terminated' 로 교차 확인 시도")
         if not terminated:
             try:
-                self.wait_log(r"dvr_app is terminated", 30)
+                self.wait_log(self.cfg.app_exit_pattern, 30)   # IX3000 은 dr_app (2026-12-14)
                 terminated = True
             except DutTimeout:
                 # 두 로그가 다 안 나왔다 - 로그 손실이 겹쳤을 수도, 진짜 응답 없음일

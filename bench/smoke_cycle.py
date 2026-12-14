@@ -42,7 +42,7 @@ def snapshot(tag):
         coterm_login(src.client, cfg.serial_port, cfg.login_user, cfg.login_password)
         dut._logged_in = True
     ver = dut.shell("grep -m1 RecorderFWVersion /tmp/system/actual_setting.ini 2>/dev/null; "
-                    "cat /etc/version 2>/dev/null | head -1", check=False)
+                    "cat /etc/version /version 2>/dev/null | head -1", check=False)
     md5 = dut.shell("md5sum /mnt/user0/config/setting.ini", check=False)
     files = dut.shell("ls --color=never /mnt/user0/config", check=False)
     out = {"ver": ver[1].strip()[:120], "md5": (md5[1].strip().split() or [""])[0], "files": " ".join(files[1].split())}

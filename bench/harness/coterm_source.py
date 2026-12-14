@@ -268,15 +268,22 @@ def coterm_login(client: "CotermClient", port: str, user: str, password: str) ->
     def send(text):
         client.call("console_send", {"port": port, "text": text, "newline": False})
 
-    tag = str(random.randint(100000, 999999))
-    send("\r")
-    time.sleep(1.0)
-    send(user + "\r")
-    time.sleep(1.0)
-    send(password + "\r")
-    time.sleep(3.0)
-    send(f"echo LG_{tag}_OK\r")
-    time.sleep(2.0)
-    out = client.call("console_read", {"port": port, "seconds": 5})
-    if f"LG_{tag}_OK" not in out.replace(f"echo LG_{tag}_OK", ""):
-        raise CotermUnavailable(f"{port} 로그인 확인 실패. 계정·비밀번호와 콘솔 상태를 확인하세요.")
+    # 앞에 빈 엔터 + 6초: 로그인 프롬프트에 엉뚱한 글자가 들어가 Password: 가 걸려 있으면
+    # 계정·비밀번호가 한 칸씩 밀린다(2026-12-14 ix3000). 빈 비밀번호로 털어 내고 새 login: 을 기다린다.
+    # 확인(echo)에 실패하면 그 echo 가 다시 계정 자리에 들어간 것이므로 같은 순서로 한 번 더 한다.
+    for _ in range(3):
+        tag = str(random.randint(100000, 999999))
+        send("\r")
+        time.sleep(6.0)
+        send("\r")
+        time.sleep(1.0)
+        send(user + "\r")
+        time.sleep(1.0)
+        send(password + "\r")
+        time.sleep(3.0)
+        send(f"echo LG_{tag}_OK\r")
+        time.sleep(2.0)
+        out = client.call("console_read", {"port": port, "seconds": 5})
+        if f"LG_{tag}_OK" in out.replace(f"echo LG_{tag}_OK", ""):
+            return
+    raise CotermUnavailable(f"{port} 로그인 확인 실패. 계정·비밀번호와 콘솔 상태를 확인하세요.")
