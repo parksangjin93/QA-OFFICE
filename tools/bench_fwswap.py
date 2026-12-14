@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 STAGE = HERE / "stage"
 BACKUP = HERE / "backup"
 RESULTS = HERE / "results"
-PREFIX = {"crx3212": "CRX3212_", "trx3208": "TRX3208_", "vmc8pro": "VMC8PRO_", "ix3000": "IX3000_"}
+PREFIX = {"crx3212": "CRX3212_", "trx3208": "TRX3208_", "vmc8pro": "VMC8PRO_", "ix3000": "IX3000_", "xvm508": "XVM508_"}
 # 장비가 PC 에서 이미지를 받을 때 쓰는 망. IX3000 은 유선 LAN 이 없어 사내 WiFi(wlan0)로 받는다(2026-12-14).
 IFACE = {"ix3000": "wlan0"}
 # IX3000: 이미지를 program 폴더에 두고 재부팅하면, 부팅한 앱이 "is suitable file" 로 알아보고 스스로
@@ -236,7 +236,16 @@ def cmd_install(name, img_path):
         res["upgraded"] = (not proof) or any(proof in t for t in res["key_lines"])
         if not res["upgraded"]:
             say(f"설치 로그('{proof}')가 없음 -> 설치가 돌지 않은 것으로 본다")
-        res["ok"] = done and res["upgraded"]
+        # 설치 뒤 버전이 이미지 이름의 버전과 같아야 성공이다. 장비가 이미지를 거부하면(XVM508 "prefix is not matching")
+        # 예전 버전으로 그대로 부팅하는데, 2026-12-14 까지는 그것도 OK 로 찍었다.
+        want = src.stem[len(PREFIX[name]):]
+        res["want_version"] = want
+        res["rejected"] = [t for t in res["key_lines"] if "prefix is not matching" in t][:3]
+        if res["rejected"]:
+            say("장비가 이미지를 거부함:", res["rejected"][0][:160])
+        if res["post"]["version"] != want:
+            say(f"설치 뒤 버전 {res['post']['version']} 이 이미지 버전 {want} 과 다름")
+        res["ok"] = done and res["upgraded"] and res["post"]["version"] == want
         print("RESULT", "OK" if res["ok"] else "FAIL", res["post"]["version"])
     finally:
         res["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
