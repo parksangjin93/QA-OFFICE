@@ -6,7 +6,7 @@
   python bench_fwswap.py install <장비> <이미지 경로>  이미지를 PC 에서 HTTP 로 띄우고 장비가 받아 설치. md5 가 다르면 설치 안 함
   python bench_fwswap.py check   <장비>              backup 때와 비교(버전 빼고): setting.ini md5·줄 수, 설정 폴더 목록
 
-장비는 회사망(eth0)으로 PC 의 HTTP(8797) 에서 받는다. PC 주소는 장비와 같은 망의 주소를 자동으로 고른다.
+장비는 회사망(eth0, IX3000 은 WiFi wlan0)으로 PC 의 HTTP(8797) 에서 받는다. PC 주소는 장비와 같은 망의 주소를 자동으로 고른다.
 이미지 이름은 제품 이름으로 시작해야 한다. 한 번에 한 대만 한다. 비밀번호는 출력하지 않는다.
 """
 import functools
@@ -29,13 +29,23 @@ HERE = Path(__file__).resolve().parent
 STAGE = HERE / "stage"
 BACKUP = HERE / "backup"
 RESULTS = HERE / "results"
-PREFIX = {"crx3212": "CRX3212_", "trx3208": "TRX3208_", "vmc8pro": "VMC8PRO_"}
+PREFIX = {"crx3212": "CRX3212_", "trx3208": "TRX3208_", "vmc8pro": "VMC8PRO_", "ix3000": "IX3000_"}
+# 장비가 PC 에서 이미지를 받을 때 쓰는 망. IX3000 은 유선 LAN 이 없어 사내 WiFi(wlan0)로 받는다(2026-12-14).
+IFACE = {"ix3000": "wlan0"}
+# IX3000: 이미지를 program 폴더에 두고 재부팅하면, 부팅한 앱이 "is suitable file" 로 알아보고 스스로
+# fw_setenv ota_upgrade_status 1 을 실행한 뒤 다시 재부팅해서 U-Boot 이 설치한다(2026-10-23 로그의 수동 설치 순서).
+# remove_fw 표시를 같이 두면 앱이 설치하지 않고 이미지를 지운다. 도구가 환경변수만 직접 넣어도 U-Boot 은 "no fw file" 로 건너뛴다
+# (둘 다 2026-12-14 에 해 보고 실패). 그래서 이미지 말고는 아무것도 두지 않는다.
+REMOVE_MARK = set()
+PRE_REBOOT = {}
+# 설치가 실제로 돌았다는 로그. 이게 없으면 버전이 같아 보여도 실패로 본다.
+UPGRADE_PROOF = {"ix3000": "fw upgrade succeed"}   # "start fw upgrade" 줄은 줄바꿈 문자 때문에 추려지지 않는다
 HTTP_PORT = 8797
 SD, TMP = "/mnt/mmc0", ".bench_dl.tmp"
 INI = "/mnt/user0/config/setting.ini"
 BAK = f"{SD}/bench_setting_backup.ini"
 CFG_DIRS = ("/mnt/user0/config", "/mnt/user0")
-RE_LOADER = re.compile(r"Loader Start")
+RE_LOADER = re.compile(r"Loader Start|U-Boot 20")   # IX3000 은 U-Boot
 RE_BOOT_DONE = re.compile(r"\(LogWriter\) BOOT")
 
 
@@ -80,12 +90,13 @@ def config_files(con):
 
 
 def pc_ip_for(con) -> str:
-    """장비 eth0 주소와 같은 망에 있는 PC 주소."""
-    out = con.sh("ip -4 -o addr show eth0 | awk '{print $4}'", 20) or []
-    dev = next((t.strip() for t in out if "/" in t), "")
-    if not dev:
-        raise SystemExit("장비 eth0 주소를 못 읽음 (LAN 연결 확인)")
-    net = ipaddress.ip_interface(dev).network
+    """장비의 그 망 주소(기본 eth0, IX3000 은 wlan0)와 같은 망에 있는 PC 주소."""
+    ifc = IFACE.get(con.name, "eth0")
+    out = con.sh(f"ifconfig {ifc} | grep 'inet addr'", 20) or []
+    m = next((m for t in out for m in [re.search(r"inet addr:(\S+).*Mask:(\S+)", t)] if m), None)
+    if not m:
+        raise SystemExit(f"장비 {ifc} 주소를 못 읽음 ({'WiFi' if ifc.startswith('wlan') else 'LAN'} 연결 확인)")
+    net = ipaddress.ip_interface(f"{m.group(1)}/{m.group(2)}").network
     for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
         ip = info[4][0]
         if ipaddress.ip_address(ip) in net:
@@ -172,7 +183,16 @@ def cmd_install(name, img_path):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         res["pre"] = state(con)
         say("설치 전:", res["pre"]["version"], res["pre"]["md5"])
-        con.sh(f"mkdir -p {SD}/program; rm -f {SD}/program/*.img {SD}/{TMP}; sync", 30)
+        # 받기 전에 PC 가 보이는지 본다. WiFi 는 부팅 직후 주소는 있어도 1~2분 동안 안 통할 때가 있다(2026-12-14 ix3000 "No route to host").
+        for i in range(18):
+            r = con.sh(f"wget -q -T 5 -O /dev/null http://{pc}:{HTTP_PORT}/{img[:0]}; echo reach=$?", 20) or []
+            if any(t.strip() == "reach=0" for t in r):
+                break
+            say(f"  PC({pc}:{HTTP_PORT}) 가 아직 안 보임, 10초 뒤 다시 ({i + 1}/18)")
+            time.sleep(10)
+        else:
+            raise SystemExit("장비에서 PC 가 안 보임 -> 설치 안 함 (장비는 그대로)")
+        con.sh(f"mkdir -p {SD}/program; rm -f {SD}/program/*.img {SD}/program/remove_fw {SD}/{TMP}; sync", 30)
         out = con.sh(f"wget -q -O - http://{pc}:{HTTP_PORT}/{img} | dd of={SD}/{TMP} bs=1M 2>&1 | tail -1; "
                      f"md5sum {SD}/{TMP}", 2700) or []
         for t in out:
@@ -180,7 +200,10 @@ def cmd_install(name, img_path):
         if not any(md5 in t for t in out):
             con.sh(f"rm -f {SD}/{TMP}; sync", 20)
             raise SystemExit("md5 불일치 또는 받기 실패 -> 설치 안 함 (장비는 그대로)")
-        con.sh(f"mv {SD}/{TMP} {SD}/program/{img}; sync", 60)
+        mark = f"; touch {SD}/program/remove_fw" if name in REMOVE_MARK else ""
+        con.sh(f"mv {SD}/{TMP} {SD}/program/{img}{mark}; sync", 60)
+        if name in PRE_REBOOT:
+            say("재부팅 전 명령:", PRE_REBOOT[name], con.sh(PRE_REBOOT[name] + "; echo rc=$?", 30))
         say("reboot 보냄")
         con.read_new()
         con.send("reboot")
@@ -199,7 +222,7 @@ def cmd_install(name, img_path):
                     done = True
                     break
         key = re.compile(r"old version|new version|RecorderFWVersion|upgrade|Upgrade|UPGRADE|prefix is not|"
-                         r"checksum|Loader Start|\(LogWriter\) BOOT")
+                         r"checksum|Loader Start|\(LogWriter\) BOOT|U-Boot 20|start fw upgrade|FW_VERSION|remove_fw|do_upgrade|no fw file")
         res["key_lines"] = [con.text(x) for x in lines if key.search(con.text(x))][:200]
         for t in res["key_lines"][:40]:
             say("  log:", t[:160])
@@ -208,9 +231,13 @@ def cmd_install(name, img_path):
             raise SystemExit("설치 후 로그인 실패")
         res["post"] = state(con)
         say("설치 후:", res["post"]["version"], res["post"]["md5"])
-        con.sh(f"rm -f {SD}/program/*.img; sync", 30)
-        res["ok"] = done
-        print("RESULT", "OK" if done else "FAIL", res["post"]["version"])
+        con.sh(f"rm -f {SD}/program/*.img {SD}/program/remove_fw; sync", 30)
+        proof = UPGRADE_PROOF.get(name)
+        res["upgraded"] = (not proof) or any(proof in t for t in res["key_lines"])
+        if not res["upgraded"]:
+            say(f"설치 로그('{proof}')가 없음 -> 설치가 돌지 않은 것으로 본다")
+        res["ok"] = done and res["upgraded"]
+        print("RESULT", "OK" if res["ok"] else "FAIL", res["post"]["version"])
     finally:
         res["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
         RESULTS.mkdir(exist_ok=True)

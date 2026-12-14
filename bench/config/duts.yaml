@@ -164,3 +164,9 @@ duts:
     app_exit_pattern: 'dr_app is terminated'
     power_down_pattern: 'reboot: Restarting system'
     loader_pattern: 'U-Boot 20'
+    slow_login: true              # 콘솔에 앱 로그가 계속 쏟아져서 하네스 기본 로그인이 프롬프트를 놓친다
+    # IX3000 은 부팅할 때 SD 의 setting.ini 가 NAND 와 다르면 SD 것을 NAND 에 덮어쓴다
+    # ("DIFF: /mnt/mmc0/config/setting.ini /mnt/user0/config/setting.ini" → "Copied the setting.ini to NAND", 2026-12-14 실측).
+    # NAND 파일을 고치면 재부팅하면서 원래 값으로 돌아간다. 그래서 SD 파일을 고치고, 덮어썼다는 줄로 적용을 확인한다.
+    setting_path: "/mnt/mmc0/config/setting.ini"
+    config_detected_pattern: 'CopyFile : (/mnt/mmc0/config/setting\.ini) -> /mnt/user0/config/setting\.ini'

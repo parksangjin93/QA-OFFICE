@@ -191,6 +191,9 @@ class DutConfig:
     default_timeout_s: float = 60.0
 
     app_process: str = "dvr_app"
+    # 콘솔에 앱 로그가 쉬지 않고 쏟아지는 장비(IX3000)는 아래 상태 기계가 프롬프트를 놓쳐 "로그인 거부됨" 이 난다.
+    # true 면 CoTerm 소스에서 정해진 순서(빈 엔터로 정리 → 엔터 → 계정 → 비밀번호)로 천천히 로그인한다(2026-12-14 회사 PC).
+    slow_login: bool = False
     relay_channel: int = 0
 
     # ----- ACC_CYCLE (PDU 로 ACC 라인만 차단) -----
@@ -337,6 +340,13 @@ class UartDut(Dut):
         프롬프트 정규식으로 셸을 판정하지 않는다. 로그가 쏟아지는
         장비에서는 잘린 조각이 '#' 로 끝나 오인한다. 마커 응답만 믿는다.
         """
+        if self.cfg.slow_login and hasattr(self.src, "client"):
+            from .coterm_source import CotermUnavailable, coterm_login
+            try:
+                coterm_login(self.src.client, self.src.port, self.cfg.login_user, self.cfg.login_password)
+            except CotermUnavailable as e:
+                raise InfraError(str(e)) from e
+            return
         login_rx = re.compile(r"\blogin:")
         pw_rx = re.compile(r"[Pp]assword:")
         prompt_rx = re.compile(r"[#$]\s*$")
