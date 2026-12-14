@@ -7,7 +7,8 @@ tc.md, verify1.json, verify2.json 에 이미 적힌 내용만 옮겨 적는다. 
     python draft_skeleton.py --job <작업 id>        한 건 (이미 있으면 덮어쓰지 않는다. --force 로 다시 만든다)
     python draft_skeleton.py --missing             검증2 가 끝났는데 뼈대도 초안도 없는 일감 전부
 
-결과: <검토함>\work\<작업 id>\draft_skeleton.md, 작업 파일의 skeleton = {at, file, counts}
+결과: <검토함>\work\<작업 id>\draft_skeleton.md, 작업 파일의 skeleton = {at, file, counts, copy}
+      같은 내용을 TC_자료\<제품>\<일감>\(XVD302 는 XT 또는 vz 아래)<일감>_초안뼈대.md 로도 둔다. 이미 있으면 덮어쓰지 않는다.
 """
 import argparse
 import glob
@@ -17,6 +18,8 @@ import sys
 import verify_report as vr
 
 NAME = "draft_skeleton.md"
+TC_ROOT = r"\\fs2\TEAM_ds1\FW팀\박상진\TC_자료"
+TC_PRODUCT = {"CRX3212": "CRX3212", "TRX": "TRX3208", "XVM": "XVM508", "IX": "IX3000", "XVD302": "XVD302", "PNX": "PNX"}
 COLS = {"no": "번호", "kind": "구분", "pre": "사전 조건", "steps": "절차", "log": "기대 결과(로그 판정)",
         "eye": "기대 결과(화면·사람 판정)", "how": "실행 방법"}
 
@@ -161,8 +164,37 @@ def build(job, tcs, v1, v2):
     return "\n".join(L), counts
 
 
-def make(base, jid, force=False):
-    """뼈대 한 건. 만들었으면 (True, 설명), 아니면 (False, 사유)."""
+def issue_folder(tc_root, job):
+    """jira-draft 스킬이 쓰는 일감 폴더. 규칙을 모르는 일감이면 None."""
+    key = job.get("issueKey") or ""
+    prod = TC_PRODUCT.get(key.split("-")[0])
+    if not prod or not os.path.isdir(tc_root):
+        return None
+    folder = os.path.join(tc_root, prod, key)
+    if prod == "XVD302":                       # XVD302 는 라인 폴더를 한 단계 더 둔다
+        branch = str(job.get("branch") or "")
+        line = "XT" if "_xt" in branch else "vz" if "_vz" in branch else None
+        if not line:
+            return None
+        folder = os.path.join(folder, line)
+    return folder
+
+
+def copy_to_issue(tc_root, job, text, force=False):
+    """뼈대를 일감 폴더에 <일감>_초안뼈대.md 로 둔다. 이미 있으면 덮어쓰지 않는다. 돌려주는 값은 (경로 또는 None, 설명)."""
+    folder = issue_folder(tc_root, job)
+    if not folder:
+        return None, "일감 폴더 규칙을 모르는 일감이라 복사하지 않음"
+    dst = os.path.join(folder, "%s_초안뼈대.md" % job["issueKey"])
+    if os.path.isfile(dst) and not force:
+        return dst, "일감 폴더에 이미 있어 그대로 둠"
+    os.makedirs(folder, exist_ok=True)
+    vr.write_text_atomic(dst, text)
+    return dst, "일감 폴더에 복사"
+
+
+def make(base, jid, force=False, tc_root=TC_ROOT):
+    """뼈대 한 건. 만들었거나 일감 폴더에 새로 복사했으면 (True, 설명), 아니면 (False, 사유)."""
     job_path = os.path.join(base, "queue", jid + ".json")
     work = os.path.join(base, "work", jid)
     job = vr.load_json(job_path)
@@ -172,17 +204,34 @@ def make(base, jid, force=False):
     if job.get("draftDir"):
         return False, "이미 초안이 있음 (%s)" % job["draftDir"]
     out = os.path.join(work, NAME)
-    if os.path.isfile(out) and not force:
-        return False, "이미 뼈대가 있음"
-    tcs = parse_tc(os.path.join(work, "tc.md"))
-    v1 = vr.load_json(os.path.join(work, "verify1.json"))
-    v2 = vr.load_json(os.path.join(work, "verify2.json"))
-    text, counts = build(job, tcs, v1, v2)
-    vr.write_text_atomic(out, text)
+    made = force or not os.path.isfile(out)
+    if made:
+        tcs = parse_tc(os.path.join(work, "tc.md"))
+        v1 = vr.load_json(os.path.join(work, "verify1.json"))
+        v2 = vr.load_json(os.path.join(work, "verify2.json"))
+        text, counts = build(job, tcs, v1, v2)
+        vr.write_text_atomic(out, text)
+    else:
+        with open(out, encoding="utf-8") as f:
+            text = f.read()
+        counts = (job.get("skeleton") or {}).get("counts") or {}
+    had = (job.get("skeleton") or {}).get("copy")
+    try:
+        copy, cmsg = copy_to_issue(tc_root, job, text, force) if tc_root else (None, "복사 안 함")
+    except OSError as e:
+        copy, cmsg = None, "일감 폴더에 복사하지 못함 (%s)" % type(e).__name__
+    if not made and (copy is None or copy == had):
+        return False, "이미 뼈대가 있음. " + cmsg
     job = vr.load_json(job_path)          # 그 사이 바뀐 값을 덮지 않게 다시 읽는다
-    job["skeleton"] = {"at": vr.now_iso(), "file": NAME, "counts": counts}
+    sk = dict(job.get("skeleton") or {})
+    if made:
+        sk.update(at=vr.now_iso(), file=NAME, counts=counts)
+    if copy:
+        sk["copy"] = copy
+    job["skeleton"] = sk
     vr.write_json_atomic(job_path, job)
-    return True, "%s (%s)" % (out, ", ".join("%s %d" % kv for kv in counts.items()))
+    return True, "%s (%s). %s%s" % (out, ", ".join("%s %d" % kv for kv in counts.items()), cmsg,
+                                    ": " + copy if copy else "")
 
 
 def main():
@@ -191,6 +240,7 @@ def main():
     ap.add_argument("--job")
     ap.add_argument("--missing", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--tc-root", default=TC_ROOT, help="일감 폴더 기준 경로. 빈 값이면 복사하지 않는다")
     a = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -205,7 +255,7 @@ def main():
     bad = 0
     for jid in ids:
         try:
-            ok, msg = make(a.base, jid, a.force)
+            ok, msg = make(a.base, jid, a.force, a.tc_root)
         except Exception as e:
             ok, msg, bad = False, "실패 %s: %s" % (type(e).__name__, e), bad + 1
         if ok or a.job or msg.startswith("실패"):
