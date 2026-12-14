@@ -268,6 +268,10 @@ def _verify_devices(job):
         m = json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("verify_devices") or {}
     except Exception:
         return []
+    # 브랜치마다 장비가 정해진 설정은 "<설정>@<브랜치>" 로 적는다(XVD-302: XT 브랜치는 XT 장비, VZ 브랜치는 VZ 장비).
+    by_branch = m.get("%s@%s" % (job.get("config") or "", job.get("branch") or ""))
+    if by_branch is not None:
+        return [str(x) for x in by_branch]
     return [str(x) for x in (m.get(str(job.get("config") or "")) or [])]
 
 
@@ -383,7 +387,7 @@ def _job_row(job):
     elif steps.get("verify2") != "완료":
         now = "검증2 " + str(steps.get("verify2") or "대기")
     elif not draft:
-        now = "직접 시험·초안 대기"
+        now = "직접 시험·초안 대기" + (" (뼈대 있음)" if job.get("skeleton") else "")
     else:
         now = {"검토 대기": "초안 검토 대기", "보류": "초안 보류", "승인": "Jira 게시 대기",
                "게시 완료": "끝남", "보관됨": "끝남"}.get(draft, "초안 " + draft)
@@ -396,7 +400,8 @@ def _job_row(job):
             "products": job.get("products") or [], "branch": job.get("branch"), "sha": str(job.get("sha") or "")[:8],
             "createdAt": job.get("createdAt"), "mode": job.get("mode"),
             "steps": dict((k, steps.get(k)) for k in ("review", "tc", "verify1", "verify2")),
-            "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now}
+            "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now,
+            "skeleton": bool(job.get("skeleton"))}
 
 
 def _ack_key(job):
@@ -1353,6 +1358,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "application/json; charset=utf-8")
             if url.path == "/api/status":
                 return self._send(200, load_status())
+            if url.path == "/skeleton":
+                # 초안 뼈대 보기(읽기만). 작업 id 는 queue 에 있는 이름만 받는다.
+                jid = (parse_qs(url.query).get("id") or [""])[0]
+                if not jid or os.path.basename(jid) != jid or not os.path.isfile(os.path.join(BASE, "queue", jid + ".json")):
+                    return self._send(404, {"ok": False, "message": "그런 작업이 없습니다."})
+                text = read_text(os.path.join(BASE, "work", jid, "draft_skeleton.md"), "")
+                if not text:
+                    return self._send(404, {"ok": False, "message": "아직 초안 뼈대가 없습니다."})
+                return self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
             if url.path == "/api/drafts":
                 box = "archive" if (parse_qs(url.query).get("box") or [""])[0] == "archive" else "drafts"
                 return self._send(200, {"ok": True, "base": BASE, "box": box, "drafts": list_drafts(box),

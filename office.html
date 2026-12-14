@@ -396,6 +396,11 @@ h1,h2{margin:0}
       td(String(j.branch || '') + ' ' + String(j.sha || '')).style.whiteSpace = 'nowrap';
       td(stepChip(s.review)); td(stepChip(s.tc));
       td(verChip(s.verify1, j.verify1, ['실패', '확인 필요'])); td(verChip(s.verify2, j.verify2, ['반박', '근거 부족']));
+      if (!j.draft && j.skeleton) {
+        var sk = document.createElement('a'); sk.textContent = '뼈대 보기'; sk.href = '/skeleton?id=' + encodeURIComponent(j.id); sk.target = '_blank'; sk.rel = 'noopener';
+        sk.title = '검증1·2 기록을 옮겨 적은 초안 뼈대입니다. 직접 시험 결과 칸은 비어 있습니다.';
+        td(sk).style.whiteSpace = 'nowrap';
+      } else
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
       var rm = document.createElement('button'); rm.type = 'button'; rm.textContent = '삭제'; rm.title = '현황판에서 지웁니다(작업 파일은 검토함 archive\\jobs 로 옮김)';

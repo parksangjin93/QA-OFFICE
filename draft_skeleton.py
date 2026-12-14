@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+r"""검증2 가 끝난 일감의 초안 뼈대를 만든다.
+
+tc.md, verify1.json, verify2.json 에 이미 적힌 내용만 옮겨 적는다. Claude 를 부르지 않고, 새 판단을 만들지 않는다.
+직접 시험할 TC 는 결과 칸을 비워 둔다. Jira·GitLab 에 쓰지 않고 장비를 건드리지 않는다.
+
+    python draft_skeleton.py --job <작업 id>        한 건 (이미 있으면 덮어쓰지 않는다. --force 로 다시 만든다)
+    python draft_skeleton.py --missing             검증2 가 끝났는데 뼈대도 초안도 없는 일감 전부
+
+결과: <검토함>\work\<작업 id>\draft_skeleton.md, 작업 파일의 skeleton = {at, file, counts}
+"""
+import argparse
+import glob
+import os
+import sys
+
+import verify_report as vr
+
+NAME = "draft_skeleton.md"
+COLS = {"no": "번호", "kind": "구분", "pre": "사전 조건", "steps": "절차", "log": "기대 결과(로그 판정)",
+        "eye": "기대 결과(화면·사람 판정)", "how": "실행 방법"}
+
+
+def parse_tc(path):
+    """tc.md 의 표를 {번호: {열 이름: 값}} 으로 읽는다. 8열 옛 형식이면 있는 열만 들어간다."""
+    rows, head = {}, None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in line.strip("|").replace("\\|", "\u0001").split("|")]
+            cells = [c.replace("\u0001", "|") for c in cells]
+            if head is None:
+                if "번호" in cells:
+                    head = cells
+                continue
+            if set("".join(cells)) <= set("-: "):
+                continue
+            row = dict(zip(head, cells))
+            no = row.get("번호", "")
+            if no.startswith("TC-"):
+                rows[no] = row
+    return rows
+
+
+def one_line(text):
+    return " ".join(str(text or "").split())
+
+
+def cell(text):
+    return one_line(text).replace("|", "\\|") or " "
+
+
+def build(job, tcs, v1, v2):
+    c1 = dict((c["no"], c) for c in v1.get("cases", []))
+    c2 = dict((c["no"], c) for c in v2.get("cases", []))
+    order = list(tcs) or list(c1)
+    groups = {"확인됨": [], "문제": [], "미실행": [], "직접": []}
+    for no in order:
+        o = (c1.get(no) or {}).get("outcome")
+        r = (c2.get(no) or {}).get("outcome")
+        if o == vr.DIRECT or no not in c1:
+            groups["직접"].append(no)
+        elif o == "미실행":
+            groups["미실행"].append(no)
+        elif o == "통과" and r == "동의":
+            groups["확인됨"].append(no)
+        else:
+            groups["문제"].append(no)      # 실패, 확인 필요, 또는 검증2 가 반박·근거 부족
+
+    j1, j2 = job.get("verify1") or {}, job.get("verify2") or {}
+    L = []
+    L.append("<!-- 자동으로 만든 초안 뼈대입니다. tc.md, verify1.json, verify2.json 내용을 그대로 옮겼습니다. "
+             "빈칸은 직접 시험 뒤 채웁니다. 이대로 Jira 에 올리지 않습니다. -->")
+    L.append("")
+    L.append("# %s 시험 결과 초안 뼈대" % (job.get("issueKey") or job.get("id")))
+    L.append("")
+    L.append("- 브랜치·커밋: %s %s" % (job.get("branch", ""), str(job.get("sha", ""))[:8]))
+    L.append("- 제품: %s" % ", ".join(job.get("products") or []))
+    L.append("- 검증1: 장비 %s, FW %s, %s (%s)" % (j1.get("device") or "기록 없음", v1.get("fw") or "기록 없음",
+                                              str(j1.get("at") or "")[:16], v1.get("by", "")))
+    L.append("- 검증2: %s (%s). 장비는 건드리지 않고 로그로만 검토" % (str(j2.get("at") or "")[:16], v2.get("by", "")))
+    L.append("- TC %d건: 장비에서 확인 %d · 다시 볼 것 %d · 미실행 %d · 직접 시험 %d" % (
+        len(order), len(groups["확인됨"]), len(groups["문제"]), len(groups["미실행"]), len(groups["직접"])))
+    L.append("")
+    L.append("## 결론")
+    L.append("")
+    L.append("(직접 시험 뒤 작성)")
+    L.append("")
+
+    L.append("## 검증2 가 짚은 것")
+    L.append("")
+    L.append("검증2 요약 원문입니다. 직접 시험 때 확인할 거리입니다.")
+    L.append("")
+    L.append("> " + (one_line(v2.get("summary")) or "(요약 없음)"))
+    L.append("")
+
+    def detail(no, with_v2=True):
+        t, a, b = tcs.get(no, {}), c1.get(no, {}), c2.get(no, {})
+        L.append("### %s %s" % (no, t.get(COLS["kind"], "")))
+        if t.get(COLS["steps"]):
+            L.append("- 절차: " + one_line(t[COLS["steps"]]))
+        if t.get(COLS["log"]):
+            L.append("- 기대 결과(로그): " + one_line(t[COLS["log"]]))
+        L.append("- 검증1: **%s**" % a.get("outcome", "기록 없음"))
+        if a.get("evidence"):
+            L.append("  - 근거: " + one_line(a["evidence"]))
+        if a.get("note"):
+            L.append("  - 메모: " + one_line(a["note"]))
+        if with_v2 and b:
+            L.append("- 검증2: **%s**" % b.get("outcome", ""))
+            if b.get("note"):
+                L.append("  - 메모: " + one_line(b["note"]))
+            if b.get("evidence") and b.get("outcome") != "동의":
+                L.append("  - 근거: " + one_line(b["evidence"]))
+        eye = one_line(t.get(COLS["eye"]))
+        if eye and eye != "없음":
+            L.append("- 화면·사람 판정(직접 확인): " + eye)
+            L.append("  - 결과: ")
+        L.append("")
+
+    if groups["문제"]:
+        L.append("## 다시 볼 것 (%d건)" % len(groups["문제"]))
+        L.append("")
+        L.append("검증1 이 실패·확인 필요로 적었거나, 검증2 가 반박·근거 부족으로 본 TC 입니다.")
+        L.append("")
+        for no in groups["문제"]:
+            detail(no)
+    L.append("## 장비에서 확인된 것 (%d건)" % len(groups["확인됨"]))
+    L.append("")
+    if groups["확인됨"]:
+        L.append("검증1 통과, 검증2 동의. 로그 판정만 본 것입니다.")
+        L.append("")
+        for no in groups["확인됨"]:
+            detail(no)
+    else:
+        L.append("없음")
+        L.append("")
+    if groups["미실행"]:
+        L.append("## 검증1 에서 못 돌린 것 (%d건)" % len(groups["미실행"]))
+        L.append("")
+        L.append("| 번호 | 구분 | 못 돌린 사유 | 직접 시험 결과 | 메모 |")
+        L.append("|---|---|---|---|---|")
+        for no in groups["미실행"]:
+            L.append("| %s | %s | %s |  |  |" % (no, cell(tcs.get(no, {}).get(COLS["kind"])), cell(c1[no].get("note"))))
+        L.append("")
+    L.append("## 직접 시험할 것 (%d건)" % len(groups["직접"]))
+    L.append("")
+    if groups["직접"]:
+        L.append("| 번호 | 구분 | 절차 | 기대 결과(로그) | 기대 결과(화면·사람) | 결과 | 메모 |")
+        L.append("|---|---|---|---|---|---|---|")
+        for no in groups["직접"]:
+            t = tcs.get(no, {})
+            L.append("| %s | %s | %s | %s | %s |  |  |" % (no, cell(t.get(COLS["kind"])), cell(t.get(COLS["steps"])),
+                                                         cell(t.get(COLS["log"])), cell(t.get(COLS["eye"]))))
+    else:
+        L.append("없음")
+    L.append("")
+    counts = dict((k, len(v)) for k, v in groups.items())
+    return "\n".join(L), counts
+
+
+def make(base, jid, force=False):
+    """뼈대 한 건. 만들었으면 (True, 설명), 아니면 (False, 사유)."""
+    job_path = os.path.join(base, "queue", jid + ".json")
+    work = os.path.join(base, "work", jid)
+    job = vr.load_json(job_path)
+    steps = job.get("steps") or {}
+    if steps.get("verify1") != "완료" or steps.get("verify2") != "완료":
+        return False, "검증1·검증2 가 둘 다 끝난 일감이 아님"
+    if job.get("draftDir"):
+        return False, "이미 초안이 있음 (%s)" % job["draftDir"]
+    out = os.path.join(work, NAME)
+    if os.path.isfile(out) and not force:
+        return False, "이미 뼈대가 있음"
+    tcs = parse_tc(os.path.join(work, "tc.md"))
+    v1 = vr.load_json(os.path.join(work, "verify1.json"))
+    v2 = vr.load_json(os.path.join(work, "verify2.json"))
+    text, counts = build(job, tcs, v1, v2)
+    vr.write_text_atomic(out, text)
+    job = vr.load_json(job_path)          # 그 사이 바뀐 값을 덮지 않게 다시 읽는다
+    job["skeleton"] = {"at": vr.now_iso(), "file": NAME, "counts": counts}
+    vr.write_json_atomic(job_path, job)
+    return True, "%s (%s)" % (out, ", ".join("%s %d" % kv for kv in counts.items()))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="검증2 가 끝난 일감의 초안 뼈대 만들기")
+    ap.add_argument("--base", default=vr.DEFAULT_BASE)
+    ap.add_argument("--job")
+    ap.add_argument("--missing", action="store_true")
+    ap.add_argument("--force", action="store_true")
+    a = ap.parse_args()
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    if a.job:
+        ids = [a.job]
+    elif a.missing:
+        ids = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(a.base, "queue", "*.json")))
+    else:
+        ap.error("--job 또는 --missing")
+    bad = 0
+    for jid in ids:
+        try:
+            ok, msg = make(a.base, jid, a.force)
+        except Exception as e:
+            ok, msg, bad = False, "실패 %s: %s" % (type(e).__name__, e), bad + 1
+        if ok or a.job or msg.startswith("실패"):
+            print("%s  %s  %s" % ("만듦" if ok else "건너뜀", jid, msg))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

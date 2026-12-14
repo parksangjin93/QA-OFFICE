@@ -374,6 +374,14 @@ def main():
     job["verifyRequest"] = req
     write_json_atomic(job_path, job)
     print("%s %s -> %s" % (LABEL[step], job["id"], req["state"]))
+    if step == "verify2" and req["state"] == "끝남":
+        # 초안 뼈대: 검증 기록을 옮겨 적기만 한다(Claude 호출 없음). 실패해도 검증 결과는 그대로다.
+        try:
+            import draft_skeleton
+            made, msg = draft_skeleton.make(base, job["id"])
+            print("초안 뼈대 %s: %s" % ("만듦" if made else "건너뜀", msg))
+        except Exception as e:
+            print("초안 뼈대를 만들지 못함 (%s: %s)" % (type(e).__name__, e))
     return 0 if req["state"] == "끝남" else 1
 
 
