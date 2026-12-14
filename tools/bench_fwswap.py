@@ -305,6 +305,9 @@ def xvd_install(name, img_path):
     src = Path(img_path)
     if not src.name.startswith(prefix) or src.stem.endswith("X") != want_x:
         raise SystemExit(f"이 장비에 맞지 않는 이미지: {name} <- {src.name}")
+    # 브랜치와 같은 계열의 장비에만 올린다(2026-12-14 사용자 결정): VZ 빌드는 vz 장비, 그 밖의 빌드는 xt 장비.
+    if src.name.startswith(prefix + "VZ_") != name.endswith("_vz"):
+        raise SystemExit(f"펌웨어 계열이 장비와 다름(XT/VZ): {name} <- {src.name}")
     want_ver = src.stem[len(prefix):]
     md5 = md5_file(src)
     size_mb = src.stat().st_size // 1048576 + 1
