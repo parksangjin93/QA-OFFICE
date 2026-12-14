@@ -54,6 +54,25 @@ h1,h2{margin:0}
   #selClose{display:inline-block}
 }
 .warnbar{background:var(--red-bg);color:var(--red);border-radius:10px;padding:8px 12px;font-weight:700}
+#skel{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;padding:24px 12px;box-sizing:border-box}
+#skel.open{display:flex}
+#skelBox{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(1180px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+#skelHead{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+#skelHead strong{flex:1}
+#skelHead button,#skelHead a{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer;text-decoration:none}
+#skelBody{overflow:auto;padding:6px 16px 16px}
+#skelBody h1{font-size:18px;margin:12px 0 6px}
+#skelBody h2{font-size:15px;margin:18px 0 6px;padding-top:10px;border-top:1px solid var(--line)}
+#skelBody h3{font-size:14px;margin:12px 0 4px}
+#skelBody p{margin:6px 0}
+#skelBody ul{margin:4px 0;padding-left:20px}
+#skelBody blockquote{margin:6px 0;padding:8px 12px;background:var(--sunk);border-left:3px solid var(--line);border-radius:4px}
+#skelBody code{font-family:var(--mono);font-size:12.5px;background:var(--sunk);padding:0 4px;border-radius:3px}
+#skelBody table{border-collapse:collapse;width:100%;font-size:13px}
+#skelBody th,#skelBody td{border:1px solid var(--line);padding:5px 7px;vertical-align:top;text-align:left}
+#skelBody th{background:var(--sunk);white-space:nowrap}
+#skelBody td.blank{background:var(--orange-bg);min-width:70px}
+#skelBody li,#skelBody td,#skelBody blockquote{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -111,6 +130,12 @@ h1,h2{margin:0}
       <span>대기: 휴게실을 돌아다님</span>
       <span>연결 안 됨: 흐리게, 휴게실</span>
     </section>
+  </div>
+</div>
+<div id="skel" role="dialog" aria-modal="true" aria-labelledby="skelTitle">
+  <div id="skelBox">
+    <div id="skelHead"><strong id="skelTitle">초안 뼈대</strong><a id="skelRaw" target="_blank" rel="noopener">원문 새 탭</a><button type="button" id="skelClose">닫기</button></div>
+    <div id="skelBody"></div>
   </div>
 </div>
 <script>
@@ -363,6 +388,75 @@ h1,h2{margin:0}
     };
     return b;
   }
+  // 초안 뼈대 창. 마크다운 가운데 뼈대가 쓰는 것(제목, 목록, 인용, 표, 굵게, 코드)만 그린다. 글자는 전부 textContent 로 넣는다.
+  function mdInline(parent, text) {
+    String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/).forEach(function (part) {
+      if (!part) return;
+      var el;
+      if (/^\*\*[^*]+\*\*$/.test(part)) { el = document.createElement('strong'); el.textContent = part.slice(2, -2); }
+      else if (/^`[^`]+`$/.test(part)) { el = document.createElement('code'); el.textContent = part.slice(1, -1); }
+      else el = document.createTextNode(part);
+      parent.appendChild(el);
+    });
+  }
+  function mdCells(line) {
+    var t = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+    return t.replace(/\\\|/g, '\u0001').split('|').map(function (c) { return c.replace(/\u0001/g, '|').trim(); });
+  }
+  function renderSkeleton(box, text) {
+    box.textContent = '';
+    var lines = text.replace(/\r/g, '').split('\n'), i = 0, list = null, sub = null;
+    function add(tag, t) { var e = document.createElement(tag); if (t != null) mdInline(e, t); box.appendChild(e); list = sub = null; return e; }
+    while (i < lines.length) {
+      var ln = lines[i];
+      if (!ln.trim() || /^<!--/.test(ln)) { i++; if (!ln.trim()) list = sub = null; continue; }
+      var h = /^(#{1,3}) (.*)$/.exec(ln);
+      if (h) { add('h' + h[1].length, h[2]); i++; continue; }
+      if (/^> /.test(ln)) { add('blockquote', ln.slice(2)); i++; continue; }
+      if (/^\|/.test(ln)) {
+        var tb = add('table'), head = mdCells(ln), blank = [];
+        var hr = tb.insertRow(); head.forEach(function (c, k) { var th = document.createElement('th'); th.textContent = c; hr.appendChild(th); if (/결과$/.test(c) && !/기대/.test(c)) blank.push(k); });
+        i += 2;
+        while (i < lines.length && /^\|/.test(lines[i])) {
+          var r = tb.insertRow();
+          mdCells(lines[i]).forEach(function (c, k) { var td = r.insertCell(); mdInline(td, c); if (!c && blank.indexOf(k) >= 0) td.className = 'blank'; });
+          i++;
+        }
+        continue;
+      }
+      var li = /^(\s*)- (.*)$/.exec(ln);
+      if (li) {
+        var item = document.createElement('li'); mdInline(item, li[2]);
+        if (li[1].length >= 2 && list && list.lastChild) {
+          if (!sub) { sub = document.createElement('ul'); list.lastChild.appendChild(sub); }
+          sub.appendChild(item);
+        } else {
+          if (!list) { list = document.createElement('ul'); box.appendChild(list); }
+          sub = null; list.appendChild(item);
+        }
+        i++; continue;
+      }
+      add('p', ln); i++;
+    }
+  }
+  function closeSkeleton() { $('skel').classList.remove('open'); }
+  async function openSkeleton(id, key) {
+    var url = '/skeleton?id=' + encodeURIComponent(id), body = $('skelBody');
+    $('skelTitle').textContent = key + ' 초안 뼈대';
+    $('skelRaw').href = url;
+    body.textContent = '불러오는 중…';
+    $('skel').classList.add('open');
+    try {
+      var res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) { var d = await res.json().catch(function () { return {}; }); body.textContent = d.message || '뼈대를 읽지 못했습니다.'; return; }
+      renderSkeleton(body, await res.text());
+      body.scrollTop = 0;
+    } catch (e) { body.textContent = '서버에 닿지 않습니다.'; }
+  }
+  $('skelClose').onclick = closeSkeleton;
+  $('skel').addEventListener('click', function (e) { if (e.target === $('skel')) closeSkeleton(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSkeleton(); });
+
   function renderJobs(all) {
     lastJobs = all;
     var t = $('jobTable'); t.textContent = '';
@@ -397,7 +491,8 @@ h1,h2{margin:0}
       td(stepChip(s.review)); td(stepChip(s.tc));
       td(verChip(s.verify1, j.verify1, ['실패', '확인 필요'])); td(verChip(s.verify2, j.verify2, ['반박', '근거 부족']));
       if (!j.draft && j.skeleton) {
-        var sk = document.createElement('a'); sk.textContent = '뼈대 보기'; sk.href = '/skeleton?id=' + encodeURIComponent(j.id); sk.target = '_blank'; sk.rel = 'noopener';
+        var sk = document.createElement('a'); sk.textContent = '뼈대 보기'; sk.href = '/skeleton?id=' + encodeURIComponent(j.id);
+        sk.onclick = (function (id, key) { return function (ev) { ev.preventDefault(); openSkeleton(id, key); }; })(j.id, j.issueKey || j.id);
         sk.title = '검증1·2 기록을 옮겨 적은 초안 뼈대입니다. 직접 시험 결과 칸은 비어 있습니다.';
         td(sk).style.whiteSpace = 'nowrap';
       } else
