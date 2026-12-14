@@ -1,0 +1,9 @@
+{
+  "allow_acc": true,
+  "cases": [
+    {"id": "X04", "name": "ACC 20초 차단 후 재인가", "steps": [
+      {"do": "acc_cycle", "off_s": 20},
+      {"do": "shell", "cmd": "cat /version; uptime", "expect": "VERSION="}
+    ]}
+  ]
+}

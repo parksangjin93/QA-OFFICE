@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {"id": "X01", "name": "셸 명령과 실행 중 로그", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION="},
+      {"do": "wait", "pattern": "dr: ", "timeout": 30},
+      {"do": "absent", "pattern": "ZZ_NEVER_PRINTED_ZZ"}
+    ]},
+    {"id": "X02", "name": "셸 재부팅 후 부팅 완료와 버전", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION="}
+    ]},
+    {"id": "X03", "name": "설정 한 개 바꾸고 재부팅 후 값 확인, 원복", "steps": [
+      {"do": "shell", "cmd": "grep -n '^NET_EVENT_ADAS_IGNORE_TIME=' /mnt/user0/config/setting.ini"},
+      {"do": "setting", "set": {"NET_EVENT_ADAS_IGNORE_TIME": "61"}},
+      {"do": "reboot"},
+      {"do": "shell", "cmd": "grep -n '^NET_EVENT_ADAS_IGNORE_TIME=' /mnt/user0/config/setting.ini", "expect": "=61"},
+      {"do": "wait", "pattern": "name\\(NET_EVENT_ADAS_IGNORE_TIME\\), value\\(61\\)", "timeout": 90}
+    ]}
+  ]
+}

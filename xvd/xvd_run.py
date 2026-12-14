@@ -1,0 +1,482 @@
+# -*- coding: utf-8 -*-
+"""XVD-302 용 TC 실행기 (회사 PC, adb 방식). 2026-12-14 회사 PC 세션이 새로 만든 것으로, 랙의 xvd302-harness 와는 다른 코드다.
+
+  python xvd_run.py state <장비>                 읽기만: 버전, setting.ini md5, 지금 syslog 파일
+  python xvd_run.py run   <장비> <spec.json>     TC 를 차례로 실행하고 실행 폴더에 로그와 결과를 남긴다
+
+장비: xvd302_xt (adb 0013605), xvd302_vz (adb 0014441)
+
+spec.json
+  {"cases": [{"id": "V01", "name": "설명", "steps": [
+      {"do": "setting", "set": {"KEY": "VAL"}},          설정 변경(있는 키만). 뒤에 reboot 를 따로 둔다. TC 끝에 자동 원복 + 재부팅
+      {"do": "reboot"},                                  adb 셸에서 sync 후 reboot, 부팅 완료((LogWriter) BOOT)까지 기다림
+      {"do": "acc_cycle", "off_s": 20},                  릴레이 CH1 로 ACC 를 끊었다 넣음(두 장비가 같은 채널). spec 맨 위에 "allow_acc": true 가 있어야 한다
+      {"do": "wait", "pattern": "정규식", "timeout": 120},  마지막 재부팅(없으면 TC 시작) 뒤 로그에 나올 때까지 기다림
+      {"do": "absent", "pattern": "정규식"},              마지막 재부팅(없으면 TC 시작) 뒤 지금까지 로그에 없어야 함
+      {"do": "shell", "cmd": "셸 명령", "expect": "정규식"}, 출력에 정규식이 있어야 함(expect 없으면 출력만 남김)
+      {"do": "sleep", "seconds": 30}
+  ]}]}
+
+실행 폴더: C:\\qa-bench\\log\\<XVD302_XT|XVD302_VZ>\\<시각>\\
+  syslog.log    수집한 기기 syslog (줄 번호 = 근거에 쓰는 줄 번호). "#### " 로 시작하는 줄은 실행기가 넣은 표시
+  events.jsonl  스텝마다 한 줄 (결과, 맞은 줄 번호, 셸 출력)
+  summary.txt   TC 별 결과
+
+로그는 기기의 /mnt/user0/syslog_<부팅 시각> 파일을 adb 로 따라 읽는다. 재부팅하면 파일이 바뀌고, 앞 파일은
+/mnt/user0/syslog/ 에 gz 로 들어간다(종료 직전 줄은 거기서 이어 읽는다. 못 읽으면 표시 줄을 남긴다).
+"""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+ADB = r"C:\adb\adb.exe"
+DUTS = {
+    "xvd302_xt": {"serial": "0013605", "log": "XVD302_XT"},
+    "xvd302_vz": {"serial": "0014441", "log": "XVD302_VZ"},
+}
+LOG_ROOT = Path(r"C:\qa-bench\log")
+INI = "/mnt/user0/config/setting.ini"
+INI_SD = "/mnt/mmc0/config/setting.ini"
+BAK = "/mnt/user0/setting.ini.bench_bak"
+BAK_SD = "/mnt/user0/setting.ini.bench_bak_sd"
+BOOT_DONE = r"\(LogWriter:\d+\) BOOT"
+PDU_URL = "http://127.0.0.1:8767/mcp/PDU"
+ACC_CH, ACC_ALIAS = 1, "OBD PRO"       # 2026-12-11 사용자: XVD-302 ACC 는 CH1 만 쓴다. CoTerm 별칭이 바뀌면 여기도 바꾼다
+# 넣지 않는 설정: 소리(0 만 허용), 네트워크·서버·계정(시험 환경을 깨거나 FW 를 받을 길이 없어질 수 있다)
+RE_SOUND = re.compile(r"SOUND|SPEAKER|VOLUME|BEEP|BUZZ", re.I)
+RE_FORBID = re.compile(r"WIFI|APN|PASS|SERVER|URL|SSID|_IP$|PORT$|DRID|VEHICLE", re.I)
+RE_KEY = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def say(*a):
+    print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
+
+
+class Adb:
+    def __init__(self, serial):
+        self.serial = serial
+
+    def run(self, *args, timeout=60, raw=False):
+        try:
+            p = subprocess.run([ADB, "-s", self.serial, *args], capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, b"" if raw else ""
+        out = p.stdout + p.stderr
+        return p.returncode, out if raw else out.decode("utf-8", "replace").replace("\r\n", "\n")
+
+    def sh(self, cmd, timeout=60):
+        """셸 명령. (종료 코드, 출력). 종료 코드는 명령 끝에 붙인 표시로 읽는다(adb 종료 코드는 믿지 않는다)."""
+        rc, out = self.run("shell", cmd + "; echo __RC__$?", timeout=timeout)
+        m = re.search(r"__RC__(\d+)\s*$", out)
+        if not m:
+            return 255, out
+        return int(m.group(1)), out[:m.start()].rstrip("\n")
+
+    def alive(self):
+        rc, out = self.run("get-state", timeout=15)
+        return rc == 0 and out.strip() == "device"
+
+    def raw(self, cmd, timeout=60):
+        rc, out = self.run("exec-out", cmd, timeout=timeout, raw=True)
+        return out if rc == 0 else b""
+
+
+class Collector(threading.Thread):
+    """기기 syslog 를 따라 읽어 syslog.log 에 쌓는다. lines 는 (줄 번호, 본문) 을 메모리에도 둔다."""
+
+    def __init__(self, adb, out_path):
+        super().__init__(daemon=True)
+        self.adb, self.out_path = adb, out_path
+        self.lines = []                 # 본문만. 줄 번호 = 인덱스 + 1
+        self.lock = threading.Lock()
+        self.stop_flag = False
+        self.cur, self.off = None, 0    # 따라 읽는 기기 파일 이름, 읽은 바이트 수
+        self._part = b""
+        self.fh = open(out_path, "w", encoding="utf-8", newline="\n")
+
+    def mark(self, text):
+        self._emit(["#### " + text])
+
+    def _emit(self, texts):
+        with self.lock:
+            for t in texts:
+                self.lines.append(t)
+                self.fh.write(t + "\n")
+            self.fh.flush()
+
+    def _feed(self, data):
+        if not data:
+            return
+        data = self._part + data
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            self._part = data
+            return
+        self._part = data[cut + 1:]
+        self._emit([x.rstrip("\r") for x in data[:cut].decode("utf-8", "replace").split("\n")])
+
+    def _newest(self):
+        rc, out = self.adb.sh("ls -t /mnt/user0/syslog_2* 2>/dev/null | grep -v '\\.[0-9]*$' | head -1", 20)
+        name = out.strip().split("\n")[-1].strip() if rc == 0 else ""
+        return name if name.startswith("/mnt/user0/syslog_") else None
+
+    def _size(self, path):
+        rc, out = self.adb.sh(f"wc -c < {path} 2>/dev/null", 20)
+        return int(out.strip()) if rc == 0 and out.strip().isdigit() else None
+
+    def poll(self):
+        if not self.adb.alive():
+            return
+        new = self._newest()
+        if not new:
+            return
+        if self.cur is None:
+            self.cur, self.off = new, self._size(new) or 0      # 실행 전부터 쌓인 줄은 건너뛴다
+            self.mark(f"수집 시작: {new} (앞 {self.off} 바이트는 실행 전 로그라 건너뜀)")
+            return
+        if new != self.cur:
+            # 재부팅으로 파일이 바뀜. 앞 파일의 나머지를 gz 보관본에서 이어 읽는다.
+            base = self.cur.rsplit("/", 1)[1]
+            got = b""
+            for _ in range(4):          # 보관본(gz)은 부팅 뒤 조금 있다가 생긴다
+                for gz in (f"/mnt/user0/syslog/{base}.gz", f"/mnt/user0/syslog/{base}_crashed.gz"):
+                    d = self.adb.raw(f"zcat {gz} 2>/dev/null | tail -c +{self.off + 1}", 60)
+                    if len(d) > len(got):
+                        got = d
+                if got:
+                    break
+                time.sleep(3)
+            self._feed(got)
+            if self._part:
+                self._emit([self._part.decode("utf-8", "replace")])
+                self._part = b""
+            self.mark(f"로그 파일 바뀜: {self.cur} -> {new}" + ("" if got else " (앞 파일의 나머지를 보관본에서 읽지 못함)"))
+            self.cur, self.off = new, 0
+        size = self._size(self.cur)
+        if size is None:
+            return
+        if size < self.off:
+            # 5MB 에서 파일이 돌아갔으면(.0 으로 밀림) 밀린 파일의 나머지를 읽고 처음부터 다시 읽는다.
+            # .0 이 없는데 줄어든 것은 종료 중에 파일이 치워지는 것이다(2026-12-14 ACC 차단 때 실측).
+            # 그때 처음부터 다시 읽으면 앞 부팅의 줄이 한 번 더 들어가 판정이 틀어지므로, 아무것도 읽지 않고 파일이 바뀌기를 기다린다.
+            old = self._size(self.cur + ".0")
+            if old is None or old < self.off:
+                return
+            self._feed(self.adb.raw(f"tail -c +{self.off + 1} {self.cur}.0 2>/dev/null", 60))
+            self.mark(f"로그 파일 회전: {self.cur}")
+            self.off = 0
+        if size > self.off:
+            d = self.adb.raw(f"tail -c +{self.off + 1} {self.cur}", 60)
+            self.off += len(d)
+            self._feed(d)
+
+    def run(self):
+        while not self.stop_flag:
+            try:
+                self.poll()
+            except Exception as e:                      # noqa: BLE001
+                self.mark(f"수집 오류: {e}")
+            time.sleep(1.5)
+
+    def count(self):
+        with self.lock:
+            return len(self.lines)
+
+    def find(self, rx, start):
+        """start(0 기준 인덱스) 뒤에서 처음 맞는 (줄 번호, 본문). 실행기 표시 줄은 보지 않는다."""
+        with self.lock:
+            for i in range(start, len(self.lines)):
+                t = self.lines[i]
+                if not t.startswith("#### ") and rx.search(t):
+                    return i + 1, t
+        return None
+
+    def find_mark(self, text, start):
+        """start 뒤에서 실행기 표시 줄 중 text 가 든 첫 줄의 인덱스. 없으면 None."""
+        with self.lock:
+            for i in range(start, len(self.lines)):
+                if self.lines[i].startswith("#### ") and text in self.lines[i]:
+                    return i
+        return None
+
+    def close(self):
+        self.stop_flag = True
+        self.join(10)
+        self.fh.close()
+
+
+def pdu(name, args=None):
+    req = urllib.request.Request(PDU_URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                      "params": {"name": name, "arguments": args or {}}}).encode(),
+                                 {"Content-Type": "application/json"})
+    d = json.loads(urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "replace"), strict=False)
+    return d["result"]["content"][0]["text"]
+
+
+def acc_set(on):
+    st = json.loads(pdu("power_status"), strict=False)
+    ch = next(c for c in st["ch"] if c["n"] == ACC_CH)
+    if ACC_ALIAS not in ch.get("alias", ""):
+        raise RuntimeError(f"CH{ACC_CH} 별칭이 '{ch.get('alias')}' (기대 '{ACC_ALIAS}') -> ACC 를 건드리지 않음")
+    for _ in range(3):
+        pdu("pdu_set", {"ch": ACC_CH, "on": bool(on)})
+        time.sleep(1.5)
+        st = json.loads(pdu("power_status"), strict=False)
+        if next(c for c in st["ch"] if c["n"] == ACC_CH)["on"] == bool(on):
+            return
+    raise RuntimeError(f"CH{ACC_CH} 가 {'ON' if on else 'OFF'} 로 바뀌지 않음")
+
+
+class Runner:
+    def __init__(self, name, spec_path):
+        self.name = name
+        self.adb = Adb(DUTS[name]["serial"])
+        self.spec = json.loads(Path(spec_path).read_text(encoding="utf-8-sig"))
+        self.dir = LOG_ROOT / DUTS[name]["log"] / time.strftime("%Y%m%d-%H%M%S")
+        self.dir.mkdir(parents=True)
+        self.col = Collector(self.adb, self.dir / "syslog.log")
+        self.ev = open(self.dir / "events.jsonl", "w", encoding="utf-8", newline="\n")
+        self.results = []
+        self.backed_up = None       # {"md5": ..., "sd": bool}
+
+    def event(self, **kw):
+        kw["at"] = time.strftime("%H:%M:%S")
+        self.ev.write(json.dumps(kw, ensure_ascii=False) + "\n")
+        self.ev.flush()
+
+    # ---- 기기 동작
+    def version(self):
+        return self.adb.sh("cat /version", 20)[1].strip().replace("VERSION=", "")
+
+    def md5(self, path):
+        rc, out = self.adb.sh(f"md5sum {path}", 30)
+        m = re.match(r"^([0-9a-f]{32})\s", out.strip())
+        return m.group(1) if rc == 0 and m else None
+
+    def wait_boot(self, start, timeout=360):
+        """재부팅 뒤 새 로그에서 부팅 완료 줄이 나올 때까지. (줄 번호, 본문) 또는 None."""
+        # 새 부팅의 줄만 본다: 로그 파일이 바뀌었다는 표시가 나온 뒤에서 찾는다(앞 부팅의 BOOT 줄을 잡지 않게).
+        rx = re.compile(BOOT_DONE)
+        end = time.time() + timeout
+        while time.time() < end:
+            sw = self.col.find_mark("로그 파일 바뀜", start)
+            if sw is not None:
+                hit = self.col.find(rx, sw)
+                if hit:
+                    return hit
+            time.sleep(2)
+        return None
+
+    def reboot(self):
+        start = self.col.count()
+        self.col.mark("reboot 보냄")
+        self.adb.run("shell", "sync; reboot", timeout=30)
+        hit = self.wait_boot(start)
+        time.sleep(10)              # 부팅 완료 직후는 셸 명령이 느리다
+        return start, hit
+
+    def acc_cycle(self, off_s):
+        start = self.col.count()
+        self.col.mark(f"ACC OFF (CH{ACC_CH}, {off_s}초)")
+        acc_set(False)
+        try:
+            time.sleep(off_s)
+        finally:
+            acc_set(True)
+            self.col.mark("ACC ON")
+        hit = self.wait_boot(start, 240)
+        return start, hit
+
+    # ---- 설정
+    def setting_apply(self, kv):
+        for k, v in kv.items():
+            if not RE_KEY.match(k) or "\n" in str(v) or "'" in str(v) or "|" in str(v):
+                return False, f"키·값 형식이 안 맞음: {k}"
+            if RE_SOUND.search(k) and str(v) != "0":
+                return False, f"소리 관련 키는 0 만 넣는다: {k}"
+            if RE_FORBID.search(k):
+                return False, f"넣지 않기로 한 키(네트워크·서버·계정): {k}"
+        if not self.backed_up:
+            sd = self.adb.sh(f"ls {INI_SD}", 20)[0] == 0
+            rc, _ = self.adb.sh(f"cp -p {INI} {BAK}" + (f" && cp -p {INI_SD} {BAK_SD}" if sd else "") + " && sync", 30)
+            want = self.md5(INI)
+            if rc != 0 or not want or self.md5(BAK) != want:
+                self.adb.sh(f"rm -f {BAK} {BAK_SD}; sync", 20)
+                return False, "설정 백업 실패"
+            self.backed_up = {"md5": want, "sd": sd, "md5_sd": self.md5(INI_SD) if sd else None}
+            self.event(kind="setting_backup", **self.backed_up)
+        files = [INI] + ([INI_SD] if self.backed_up["sd"] else [])
+        for k, v in kv.items():
+            for f in files:
+                rc, out = self.adb.sh(f"grep -c '^{k}=' {f}", 20)
+                if out.strip() != "1":
+                    return False, f"{f} 에 {k} 가 {out.strip() or '?'}개 (1개여야 함)"
+            for f in files:
+                self.adb.sh(f"sed -i 's|^{k}=[^\\r]*|{k}={v}|' {f} && sync", 30)
+                rc, out = self.adb.sh(f"grep '^{k}=' {f}", 20)
+                if out.strip().rstrip("\r") != f"{k}={v}":
+                    return False, f"{f} 에 {k} 적용 직후 값이 [{out.strip()}]"
+        return True, ""
+
+    def setting_restore(self):
+        """백업으로 되돌리고 md5 를 대조한다. 되돌렸으면 True."""
+        if not self.backed_up:
+            return True
+        b = self.backed_up
+        ok = False
+        for _ in (1, 2):
+            self.adb.sh(f"cp -p {BAK} {INI}" + (f" && cp -p {BAK_SD} {INI_SD}" if b["sd"] else "") + " && sync", 30)
+            ok = self.md5(INI) == b["md5"] and (not b["sd"] or self.md5(INI_SD) == b["md5_sd"])
+            if ok:
+                break
+        self.event(kind="setting_restore", ok=ok, md5=self.md5(INI), want=b["md5"])
+        if ok:
+            self.adb.sh(f"rm -f {BAK} {BAK_SD}; sync", 20)
+            self.backed_up = None
+        return ok
+
+    # ---- 실행
+    def run_case(self, case):
+        cid = case["id"]
+        base = self.col.count()         # wait/absent 가 보는 시작 줄(마지막 재부팅이 있으면 그 뒤로 옮긴다)
+        self.col.mark(f"TC {cid} 시작: {case.get('name', '')}")
+        self.event(kind="tc_start", tc=cid, name=case.get("name", ""), line=base + 1)
+        outcome, steps, changed = "통과", [], False
+        for no, st in enumerate(case["steps"], 1):
+            do, rec = st["do"], {"kind": "step", "tc": cid, "no": no, "do": st["do"]}
+            ok, note = True, ""
+            try:
+                if do == "setting":
+                    ok, note = self.setting_apply(st["set"])
+                    changed = changed or bool(self.backed_up)
+                    rec["set"] = st["set"]
+                elif do == "reboot":
+                    start, hit = self.reboot()
+                    base, ok = start, bool(hit)
+                    rec.update(boot_line=hit[0] if hit else None, version=self.version() if hit else "")
+                    note = "" if hit else "부팅 완료 줄이 안 나옴"
+                elif do == "acc_cycle":
+                    if not self.spec.get("allow_acc"):
+                        ok, note = False, "spec 에 allow_acc 가 없음(ACC 는 두 장비가 같은 채널)"
+                    else:
+                        start, hit = self.acc_cycle(int(st.get("off_s", 20)))
+                        base, ok = start, bool(hit)
+                        rec.update(boot_line=hit[0] if hit else None)
+                        note = "" if hit else "ACC 를 넣은 뒤 부팅 완료 줄이 안 나옴(꺼지지 않았을 수도 있다)"
+                elif do == "wait":
+                    rx, end, hit = re.compile(st["pattern"]), time.time() + float(st.get("timeout", 60)), None
+                    while time.time() < end and not hit:
+                        hit = self.col.find(rx, base)
+                        if not hit:
+                            time.sleep(1.5)
+                    ok = bool(hit)
+                    rec.update(pattern=st["pattern"], line=hit[0] if hit else None, text=hit[1][:300] if hit else "",
+                               from_line=base + 1)
+                    note = "" if hit else f"{st.get('timeout', 60)}초 안에 안 나옴"
+                elif do == "absent":
+                    time.sleep(3)
+                    hit = self.col.find(re.compile(st["pattern"]), base)
+                    ok = not hit
+                    rec.update(pattern=st["pattern"], line=hit[0] if hit else None, text=hit[1][:300] if hit else "",
+                               from_line=base + 1, to_line=self.col.count())
+                    note = "" if ok else "나오면 안 되는 줄이 나옴"
+                elif do == "shell":
+                    rc, out = self.adb.sh(st["cmd"], int(st.get("timeout", 60)))
+                    rec.update(cmd=st["cmd"], rc=rc, output=out[:4000])
+                    self.col.mark(f"TC {cid} 스텝 {no} 셸: {st['cmd']}")
+                    for ln in out.split("\n")[:200]:
+                        self.col.mark("  | " + ln)
+                    if st.get("expect"):
+                        ok = bool(re.search(st["expect"], out))
+                        rec["expect"] = st["expect"]
+                        note = "" if ok else "출력에 기대 문자열이 없음"
+                elif do == "sleep":
+                    time.sleep(float(st["seconds"]))
+                else:
+                    ok, note = False, f"모르는 스텝: {do}"
+            except Exception as e:                      # noqa: BLE001
+                ok, note = False, f"실행 오류: {e}"
+            rec.update(ok=ok, note=note)
+            self.event(**rec)
+            steps.append(rec)
+            say(f"  {cid} 스텝 {no} {do}: {'OK' if ok else 'NG ' + note}")
+            if not ok:
+                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle") else "실패"
+                break
+        restore_note = ""
+        if self.backed_up:
+            if self.setting_restore():
+                _, hit = self.reboot()
+                restore_note = "설정 원복 md5 일치, 재부팅 " + ("완료" if hit else "뒤 부팅 완료 줄 없음")
+            else:
+                restore_note = f"설정 원복 실패. 백업 {BAK} 을 남겨 둠"
+                outcome = "확인 필요"
+        self.col.mark(f"TC {cid} 끝: {outcome}")
+        self.event(kind="tc_done", tc=cid, outcome=outcome, restore=restore_note, line=self.col.count())
+        self.results.append({"id": cid, "name": case.get("name", ""), "outcome": outcome, "steps": steps, "restore": restore_note})
+        return "원복 실패" not in restore_note
+
+    def run(self):
+        if not self.adb.alive():
+            raise SystemExit(f"{self.name} adb 연결 없음")
+        if self.adb.sh(f"ls {BAK}", 20)[0] == 0:
+            raise SystemExit(f"앞 실행의 설정 백업 {BAK} 이 남아 있음 -> 시작하지 않음(사람이 확인)")
+        pre = {"version": self.version(), "md5": self.md5(INI)}
+        say(f"{self.name} 시작: 버전 {pre['version']}, setting.ini {pre['md5']}, 실행 폴더 {self.dir}")
+        self.event(kind="run_start", dut=self.name, **pre)
+        self.col.start()
+        t_end = time.time() + 30
+        while self.col.cur is None and time.time() < t_end:
+            time.sleep(1)
+        try:
+            for case in self.spec["cases"]:
+                if not self.run_case(case):
+                    say("설정 원복 실패 -> 남은 TC 를 돌리지 않음")
+                    break
+        finally:
+            time.sleep(3)
+            post = {"version": self.version(), "md5": self.md5(INI)}
+            self.event(kind="run_end", **post)
+            self.col.close()
+            self.ev.close()
+            lines = [f"{self.name}  {self.dir.name}", f"버전: 시작 {pre['version']} / 끝 {post['version']}",
+                     f"setting.ini md5: 시작 {pre['md5']} / 끝 {post['md5']} ({'같음' if pre['md5'] == post['md5'] else '다름'})", ""]
+            for r in self.results:
+                lines.append(f"{r['id']}  {r['outcome']}  {r['name']}")
+                for s in r["steps"]:
+                    extra = ""
+                    if s.get("line"):
+                        extra = f" L{s['line']}"
+                    elif s.get("boot_line"):
+                        extra = f" 부팅 완료 L{s['boot_line']}"
+                    lines.append(f"    {s['no']}. {s['do']} {'OK' if s['ok'] else 'NG'}{extra} {s.get('note', '')}".rstrip())
+                if r["restore"]:
+                    lines.append(f"    원복: {r['restore']}")
+            (self.dir / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            print("\n".join(lines))
+            print("RUN_DIR", self.dir)
+
+
+def cmd_state(name):
+    a = Adb(DUTS[name]["serial"])
+    if not a.alive():
+        raise SystemExit(f"{name} adb 연결 없음")
+    rc, out = a.sh(f"cat /version; md5sum {INI}; ls -t /mnt/user0/syslog_2* | head -1; ls {BAK} 2>&1 | head -1", 30)
+    print(out)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3 or sys.argv[2] not in DUTS:
+        raise SystemExit(__doc__)
+    if sys.argv[1] == "state":
+        cmd_state(sys.argv[2])
+    elif sys.argv[1] == "run":
+        Runner(sys.argv[2], sys.argv[3]).run()
+    else:
+        raise SystemExit(__doc__)

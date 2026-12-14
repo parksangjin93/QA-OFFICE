@@ -257,6 +257,8 @@ import subprocess
 ADB = r"C:\adb\adb.exe"
 ADB_DUTS = {  # 장비 이름: (adb 시리얼, 이미지 이름 머리, X 이미지 여부)
     "xvd302_xt": ("0013605", "XVD-302_", False),
+    # VZ 장비에는 끝에 X 가 붙은 이미지가 들어 있다(2026-12-14 버전 VZ_83aad7_261208X). 그래서 X 이미지만 받는다.
+    "xvd302_vz": ("0014441", "XVD-302_", True),
 }
 XVD_INI = ("/mnt/user0/config/setting.ini", "/mnt/mmc0/config/setting.ini")
 XVD_CFG_DIRS = ("/mnt/user0/config", "/mnt/mmc0/config")
