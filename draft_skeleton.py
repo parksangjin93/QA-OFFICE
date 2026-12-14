@@ -140,17 +140,27 @@ def build(job, tcs, v1, v2):
             L.append("- 절차: " + one_line(t[COLS["steps"]]))
         if t.get(COLS["log"]):
             L.append("- 기대 결과(로그): " + one_line(t[COLS["log"]]))
+        def sub(label, text):
+            # 긴 글은 문장 단위 하위 목록으로. 글자는 바꾸지 않는다.
+            parts = split_sentences(text)
+            if len(parts) <= 1:
+                L.append("  - %s: %s" % (label, one_line(text)))
+            else:
+                L.append("  - %s:" % label)
+                for p in parts:
+                    L.append("    - " + p)
+
         L.append("- 검증1: **%s**" % a.get("outcome", "기록 없음"))
         if a.get("evidence"):
-            L.append("  - 근거: " + one_line(a["evidence"]))
+            sub("근거", a["evidence"])
         if a.get("note"):
-            L.append("  - 메모: " + one_line(a["note"]))
+            sub("메모", a["note"])
         if with_v2 and b:
             L.append("- 검증2: **%s**" % b.get("outcome", ""))
             if b.get("note"):
-                L.append("  - 메모: " + one_line(b["note"]))
+                sub("메모", b["note"])
             if b.get("evidence") and b.get("outcome") != "동의":
-                L.append("  - 근거: " + one_line(b["evidence"]))
+                sub("근거", b["evidence"])
         eye = one_line(t.get(COLS["eye"]))
         if eye and eye != "없음":
             L.append("- 화면·사람 판정(직접 확인): " + eye)
