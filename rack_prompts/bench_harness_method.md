@@ -1,7 +1,7 @@
 # 회사 PC 하네스로 검증1 TC 를 돌리는 방법
 
 - 작성: 회사 PC 세션, 2026-12-11. 랙 하네스(rack_export)를 가져와 CoTerm 을 거치게 바꾼 것이다.
-- 대상 장비: crx3212, trx3208, vmc8pro. (xvm508 은 FW 교체 방법이 없어 아직 대상이 아니다.)
+- 대상 장비: crx3212, trx3208, vmc8pro, ix3000(2026-12-14 추가, 끝의 "IX3000 에서 다른 점" 을 먼저 읽는다). xvd302_xt·xvd302_vz 는 하네스가 아니라 끝의 "XVD-302 실행기" 로 돌린다(2~5장은 해당 없음). (xvm508 은 FW 교체 방법이 없어 아직 대상이 아니다.)
 - 펌웨어 올리기·내리기는 `bench_fw_method.md` 에 있다.
 
 ## 1. 쓰는 폴더
@@ -14,7 +14,7 @@
 | 장비 정의 | `C:\qa-bench\bench\config\duts.yaml` (비밀번호 파일 `secrets.yaml` 은 열거나 출력하지 않는다) |
 | 임시 spec 만드는 스크립트 | `C:\qa-bench\tools\mkspec.py` |
 | 근거 추출 | `C:\qa-bench\tools\evid.py`, 줄 기준 읽기 `C:\qa-bench\tools\loglines.py` |
-| 실행 폴더(로그) | `C:\qa-bench\log\<CRX3212, TRX3208, VMC8PRO>\<실행 시각>\` (uart.log, events.jsonl, summary.txt) |
+| 실행 폴더(로그) | `C:\qa-bench\log\<CRX3212, TRX3208, VMC8PRO, IX3000>\<실행 시각>\` (uart.log, events.jsonl, summary.txt) |
 | spec 파일을 둘 곳 | `C:\qa-bench\spec\` |
 
 ## 2. 장비 콘솔과 전원
@@ -76,3 +76,81 @@ $env:PYTHONIOENCODING='utf-8'
 
 - 원복(bench_fw_method.md 7~8번)까지 끝낸다.
 - spec 파일과 실행 폴더는 지우지 않는다(검증2 가 읽는다).
+
+## IX3000 에서 다른 점 (2026-12-14, 회사 PC 에서 확인)
+
+IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 점검용 TC 3개(셸 재부팅, ACC 사이클, 설정 한 개 변경·원복)가 통과했다. 그 밖의 동작은 해 본 적이 없다.
+
+- 콘솔과 릴레이는 첫 번째 CoTerm(`C:\Users\psj\Desktop\CoTerm_test_psj`, HTTP 8767)이 쥐고 있다. 콘솔 COM10, 전원 탭 COM11, ACC 는 CH4("IX3000 ACC"). CH5(VCC)와 다른 채널은 건드리지 않는다.
+- 실행 명령은 같다. `--only ix3000`, spec 의 product 는 `"IX"`.
+- 로그 문구가 다르다. spec 에 CRX 문구를 쓰면 안 나온다.
+
+  | 무엇 | CRX 계열 | IX3000 |
+  |---|---|---|
+  | 부팅 시작 | `Loader Start` | `U-Boot 20` |
+  | 부팅 완료 | `(LogWriter) BOOT` | 같음 |
+  | 버전 줄 | `RecorderFWVersion` | `(LogWriter) FW_VERSION IX3000_<버전>` (`RecorderFWVersion` 도 net_dms4 가 찍지만 부팅 완료보다 늦다) |
+  | 앱 이름 | `dvr_app` | `dr_app` (로그 출처 태그는 `dr`) |
+  | ACC 끊김 | `(micom) ACC Remove` | `(MICOM) ACC Remove` |
+  | 종료 | `(LogWriter) SHUTDOWN` | 같음. ACC 를 끊고 약 84초 뒤에 나온다 |
+
+- 준비 줄은 `m.C(1, "(LogWriter) BOOT", 300)` 을 쓴다. `evid.py --ready` 에도 `"\(LogWriter\) BOOT"` 또는 `"FW_VERSION"` 을 준다(기본값 RecorderFWVersion 은 맞지 않는다).
+- **설정은 SD 의 `/mnt/mmc0/config/setting.ini` 를 고친다.** IX3000 은 부팅할 때 SD 의 setting.ini 가 NAND(`/mnt/user0/config/setting.ini`)와 다르면 SD 것을 NAND 에 덮어쓴다(`Copied the setting.ini to NAND`). 하네스 SETTING 은 duts.yaml 에 이 경로로 맞춰 두었다. 셸로 값을 볼 때는 두 파일 어느 쪽이든 된다(재부팅 뒤에는 같다).
+- 실행 중 적용된 값은 로그의 `(NETWORK) group(<그룹>), name(<키>), value(<값>)` 줄로 볼 수 있다(NET_ 계열 키에서 확인). `/tmp/system/actual_setting.ini` 가 있는지는 확인하지 않았다.
+- 시간: 셸 재부팅 TC 약 40초, ACC 사이클 TC 약 2분, 설정 TC 약 3분(적용·원복 재부팅 포함).
+- 콘솔에 앱 로그가 쉬지 않고 나온다. SHELL_CHECK 출력에 로그 줄이 섞여 들어오므로 기대 정규식은 그 명령 출력에만 있는 문자열로 잡는다.
+- 재부팅 직후 로그인에서 `Login incorrect` 가 한 번 찍힐 수 있다. 하네스가 자리를 정리하고 다시 넣는 과정이다. 결함으로 적지 않는다.
+- LTE 와 WiFi 가 살아 있는 장비다. 서버(DMS)와 통신한다. 서버로 뭔가 보내게 만드는 TC(이벤트 업로드 유발 등)는 검증1 에서 하지 않는다.
+
+## XVD-302 실행기 (xvd302_xt, xvd302_vz. 2026-12-14 회사 PC 에서 새로 만듦)
+
+랙의 xvd302-harness 와는 다른, 회사 PC 에서 만든 작은 실행기다. adb 로만 동작한다. 점검용 TC(셸·로그, 셸 재부팅, 설정 한 개 변경·원복, 전원 차단·재인가)가 두 장비에서 통과했다. 그 밖의 동작은 해 본 적이 없다.
+
+- 위치: `C:\qa-bench\xvd\xvd_run.py`. 예시 spec: `C:\qa-bench\xvd\trial_basic.json`, `trial_acc.json`.
+- 장비: xvd302_xt = adb 0013605, xvd302_vz = adb 0014441. 콘솔(UART)은 쓰지 않는다.
+- 실행:
+
+  ```
+  cd C:\qa-bench\xvd
+  $env:PYTHONIOENCODING='utf-8'
+  ..\.venv\Scripts\python xvd_run.py state <장비>
+  ..\.venv\Scripts\python xvd_run.py run   <장비> C:\qa-bench\spec\<일감>_xvd.json
+  ```
+
+- spec 은 JSON 이다. `C:\qa-bench\spec\` 에 만든다.
+
+  ```json
+  {"cases": [{"id": "V01", "name": "TC-01 ...", "steps": [
+      {"do": "setting", "set": {"KEY": "VAL"}},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "정규식", "timeout": 120},
+      {"do": "absent", "pattern": "정규식"},
+      {"do": "shell", "cmd": "셸 명령", "expect": "정규식"},
+      {"do": "sleep", "seconds": 30}
+  ]}]}
+  ```
+
+  | 스텝 | 하는 일 |
+  |---|---|
+  | `setting` | NAND `/mnt/user0/config/setting.ini`(SD 에도 있으면 같이)의 **있는 키** 값을 바꾼다. 처음 바꿀 때 백업한다. 적용하려면 뒤에 `reboot` 를 둔다. TC 가 끝나면 실행기가 백업으로 되돌리고 md5 를 대조한 뒤 재부팅한다 |
+  | `reboot` | adb 셸에서 sync 후 reboot. 새 부팅의 `(LogWriter:<pid>) BOOT` 까지 기다린다(약 40초) |
+  | `acc_cycle` | 릴레이 COM11 CH1 을 `off_s` 초 끊었다 넣는다. spec 맨 위에 `"allow_acc": true` 가 있어야 한다 |
+  | `wait` | 마지막 재부팅(없으면 TC 시작) 뒤의 로그에 정규식이 나올 때까지 기다린다 |
+  | `absent` | 마지막 재부팅(없으면 TC 시작) 뒤 지금까지의 로그에 정규식이 없어야 한다. 관찰 시간이 필요하면 앞에 `sleep` 을 둔다 |
+  | `shell` | adb 셸 명령. 출력을 남기고, `expect` 가 있으면 출력에 있어야 한다 |
+
+- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle` 이 안 되면 "미실행", `wait`·`absent`·`shell` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
+- 실행 폴더: `C:\qa-bench\log\<XVD302_XT|XVD302_VZ>\<시각>\`
+  - `syslog.log`: 수집한 기기 syslog. **근거의 줄 번호는 이 파일의 줄 번호**다. `#### ` 로 시작하는 줄은 실행기가 넣은 표시(TC 시작·끝, reboot 보냄, 로그 파일 바뀜, 셸 명령과 출력)다.
+  - `events.jsonl`: 스텝마다 한 줄(결과, 맞은 줄 번호, 셸 출력, 설정 백업·원복 md5).
+  - `summary.txt`: TC 별 결과와 시작·끝의 버전, setting.ini md5.
+  - `evid.py` 는 이 로그 형식에 맞지 않는다. 줄 번호는 `loglines.py` 나 직접 읽어서 확인한다.
+- 로그 문구: 부팅 완료 `(LogWriter:<pid>) BOOT`, 버전 `(LogWriter:<pid>) FW_VERSION XVD-302_<버전>`, 그 뒤 약 10초에 `RecorderFWVersion`. 모든 태그에 `:<pid>` 가 붙는다(예: `(NETWORK:1622)`). 정규식에서 `\(NETWORK:\d+\)` 처럼 쓴다.
+- 적용된 설정 값은 로그의 `name(<키>), value(<값>)` 줄로 볼 수 있다(NET_ 계열 키에서 확인).
+- 종료 직전 줄은 재부팅 뒤 기기의 보관본(`/mnt/user0/syslog/*.gz`)에서 이어 읽는다. 못 읽으면 `#### 로그 파일 바뀜 ... (앞 파일의 나머지를 보관본에서 읽지 못함)` 이 찍힌다. 그 표시가 있으면 종료 구간의 "없음" 판정을 하지 않는다(확인 필요).
+- **CH1 은 두 장비가 같이 물려 있다.** `acc_cycle` 을 하면 대상이 아닌 장비도 같이 꺼졌다 켜진다. 꼭 필요한 TC 에만 쓴다. 2026-12-14 실측에서 xt 는 `SHUTDOWN(POWER LOSS)`, vz 는 `SHUTDOWN(ACC OFF, KEY UNLOCK)` 로 찍혔다(같은 채널인데 다르게 찍힌 이유는 확인하지 않았다). ACC 만 끊고 전원을 유지하는 동작(Guard)은 할 수 없다.
+- 넣지 않는 설정: 소리 관련 키(0 만), 네트워크·서버·계정 키(WIFI, APN, PASS, SERVER, URL, SSID, IP, PORT, DRID, VEHICLE 이 들어간 키). 실행기가 거부한다.
+- 설정 원복이 실패하면 실행기가 백업(`/mnt/user0/setting.ini.bench_bak`)을 남기고 남은 TC 를 돌리지 않는다. 그때는 멈추고 summary 에 그대로 적는다. 백업이 남아 있으면 다음 실행도 시작하지 않는다.
+- 끝난 뒤 `bench_fwswap.py check <장비>` 로 설정 폴더가 백업 때와 같은지 본다(CRX 계열과 같다).
+- 두 장비 모두 LTE·WiFi 로 서버와 통신한다. 서버로 뭔가 보내게 만드는 TC 는 검증1 에서 하지 않는다.
+

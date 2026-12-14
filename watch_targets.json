@@ -4,6 +4,7 @@
   "targets": [
     {"branch": "crx_1.3.x", "project": "fw/dvrs/crx3212", "products": ["CRX3212", "TRX3208", "VMC8PRO"], "config": "CRX", "enabled": true},
     {"branch": "xvd302_xt_dev", "project": "fw/dashcams/mcst", "products": ["XVD-302", "XVD-302X"], "config": "XVD302", "enabled": true},
+    {"branch": "xvd302_vz_dev", "project": "fw/dashcams/mcst", "products": ["XVD-302", "XVD-302X"], "config": "XVD302", "enabled": true},
     {"branch": "ithaca_2.0.x", "project": "fw/dashcams/mcst", "products": ["IX3000"], "config": "IX", "enabled": true},
     {"branch": "phoenix_1.4.x", "project": "fw/dashcams/kp2", "products": ["KP2"], "config": "KP2", "enabled": true},
     {"branch": "xvm508_1.1.x", "project": "fw/dvrs/crx3212", "products": ["XVM508"], "config": "XVM", "enabled": true, "watch": "commits"}

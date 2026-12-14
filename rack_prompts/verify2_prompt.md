@@ -14,10 +14,12 @@
 - 결과는 이 폴더에 기록하면 된다. 끝나면 실행 도구가 검토함 원본으로 옮긴다.
 - 검증1 근거의 로그 파일은 이 PC 로컬 경로다(C:\qa-bench\log\...). 그대로 열면 된다.
 - <검토함>\tools\verify_report.py 를 쓴다. --base 는 주지 않는다(스스로 이 폴더를 찾는다).
+  실행 명령은 반드시 `C:\qa-bench\.venv\Scripts\python C:\qa-bench\verify2_work\qa_base\tools\verify_report.py ...` 로 시작해야 한다(2026-12-14 부터 이 형태만 허용된다). `python verify_report.py`, 상대 경로, 앞에 `cd`·`$env:` 를 붙인 명령, 다른 명령과 `;` 로 이은 명령은 거부된다. 아래의 "python verify_report.py" 는 이 명령을 줄여 쓴 것이다.
 - python verify_report.py --list 에서 대상 작업을 찾는다. tc, verify1, review 경로가 나온다. todo 가 verify2 가 아니면 멈춘다.
 - python verify_report.py --job <id> --step verify2 --start --by <실행자 이름>
 - 줄 번호 확인: 검증1 의 줄 번호는 \n 과 단독 \r 을 모두 줄바꿈으로 센 값이다.
   - C:\qa-bench\.venv\Scripts\python C:\qa-bench\tools\loglines.py 를 실행할 수 있으면 그것으로 줄 범위 출력, 구간 검색, 부팅 목록을 본다(검증1 과 같은 기준으로 센다).
+    명령은 반드시 `C:\qa-bench\.venv\Scripts\python C:\qa-bench\tools\loglines.py <로그 파일 전체 경로> ...` 로 시작해야 한다. 앞에 `cd`, `$env:...`, `&` 를 붙이거나 다른 명령과 `;` 로 잇거나 상대 경로를 쓰면 권한이 없어 거부된다(verify_report.py 도 절대 경로로, 다른 명령과 잇지 않고 실행한다).
   - 실행이 거부되면 Read·Grep 으로 본다. 이때 줄 번호가 조금 어긋날 수 있다. 인용한 내용이 같은 부팅 구간 안에 그대로 있으면 줄 번호 차이만으로는 반박·근거 부족으로 적지 않는다. 대신 summary 에 "줄 번호가 n줄 어긋남"을 적는다.
   - 거부된 명령을 다른 방법으로 돌려 실행하려 하지 않는다.
 

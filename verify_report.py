@@ -63,6 +63,10 @@ FW_ROOTS = {
     "IX3000": r"\\fs2\PROJECT_ds1\202204_ITHACA\400_FW\420_Release\423_MERGE",
     "KP2": r"\\fs2\PROJECT_ds1\202004_PHOENIX\400_FW\420_Release\423_MERGE",
 }
+# 머지 빌드 폴더가 없는 제품(XVM508)은 사용자가 fw-test-prep 스킬로 태그 빌드를 받는다.
+# 그 스킬이 받는 곳(config.json 의 downloadDir)에서 <제품>_<커밋 앞 6자>_<날짜>.img 를 찾는다(2026-12-14).
+TAG_BUILD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "fota-prep")
+TAG_BUILD_PRODUCTS = ("XVM508",)
 SKIP = "검증 제외"
 LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
 
@@ -284,6 +288,21 @@ def find_firmware(job, base=None):
             out.append({"product": product, "file": path, "sizeMB": round(st.st_size / 1048576),
                         "builtAt": datetime.fromtimestamp(st.st_mtime, KST).replace(microsecond=0).isoformat(),
                         "releaseNote": note if os.path.exists(note) else None})
+    sha6 = str(job.get("sha") or "")[:6].lower()
+    for product in job.get("products") or []:
+        if str(product) not in TAG_BUILD_PRODUCTS or len(sha6) < 6 or any(x["product"] == product for x in out):
+            continue
+        try:
+            names = sorted(os.listdir(TAG_BUILD_DIR))
+        except OSError:
+            continue
+        for name in names:
+            if name.lower().endswith(".img") and name.startswith("%s_%s_" % (product, sha6)):
+                path = os.path.join(TAG_BUILD_DIR, name)
+                st = os.stat(path)
+                out.append({"product": product, "file": path, "sizeMB": round(st.st_size / 1048576),
+                            "builtAt": datetime.fromtimestamp(st.st_mtime, KST).replace(microsecond=0).isoformat(),
+                            "releaseNote": None})
     return out
 
 
