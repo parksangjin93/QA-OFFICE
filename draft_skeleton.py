@@ -51,6 +51,39 @@ def one_line(text):
     return " ".join(str(text or "").split())
 
 
+def split_sentences(text):
+    """긴 요약을 읽기 좋게 문장 단위로 나눈다. 글자는 바꾸지 않는다.
+    따옴표('...')와 괄호 안에서는 나누지 않고, '(1) (2)' 같은 번호가 나오면 거기서도 나눈다."""
+    t = one_line(text)
+    out, buf, quote, depth, i = [], "", False, 0, 0
+    while i < len(t):
+        ch = t[i]
+        # 번호 항목 시작: 따옴표·괄호 밖의 "(숫자) "
+        if not quote and depth == 0 and ch == "(" and i + 2 < len(t) and t[i + 1].isdigit() and t[i + 2:i + 4] == ") " and buf.strip():
+            out.append(buf.strip())
+            buf = ""
+        if ch == "'":
+            # 여는 따옴표는 앞이 글자·숫자가 아닐 때(공백, 괄호 등), 그 밖에는 닫는 따옴표로 본다.
+            # 한글 조사가 바로 붙는 경우('미실행'이라)를 닫힘으로 읽기 위해서다.
+            prev = t[i - 1] if i else " "
+            if quote:
+                quote = False
+            elif not prev.isalnum():
+                quote = True
+        elif not quote and ch in "([":
+            depth += 1
+        elif not quote and ch in ")]" and depth:
+            depth -= 1
+        buf += ch
+        if ch == "." and not quote and depth == 0 and t[i + 1:i + 2] == " " and len(buf.strip()) > 12:
+            out.append(buf.strip())
+            buf = ""
+        i += 1
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
 def cell(text):
     return one_line(text).replace("|", "\\|") or " "
 
@@ -94,9 +127,10 @@ def build(job, tcs, v1, v2):
 
     L.append("## 검증2 가 짚은 것")
     L.append("")
-    L.append("검증2 요약 원문입니다. 직접 시험 때 확인할 거리입니다.")
+    L.append("검증2 요약 원문을 문장 단위로 나눈 것입니다. 내용은 고치지 않았습니다. 직접 시험 때 확인할 거리입니다.")
     L.append("")
-    L.append("> " + (one_line(v2.get("summary")) or "(요약 없음)"))
+    for s in split_sentences(v2.get("summary")) or ["(요약 없음)"]:
+        L.append("- " + s)
     L.append("")
 
     def detail(no, with_v2=True):
