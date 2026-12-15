@@ -2,51 +2,446 @@
   "_comment": "사무실 화면의 방, 책상 자리, 캐릭터 목록. 화면 코드(office.html)는 PC마다 같고 이 파일만 다르게 둔다. agents 의 id 는 상태 파일(status\\*.json)의 id 와 같아야 한다. hat: Beret, Head, Cap, Hard, Beanie, Glass, Crown, Bow, Band, Horn.",
   "selected": "proof",
   "rooms": [
-    {"x": 20, "y": 20, "w": 560, "h": 300, "fill": "#f7f3ea", "border": "#8a8172", "title": "회사 PC · 증빙·게시와 예약 작업", "note": "1 + 5"},
-    {"x": 600, "y": 20, "w": 580, "h": 300, "fill": "#eef3fb", "border": "#6f7d93", "title": "회사 PC · 제품 검증 (제품 설정)", "note": "5"},
-    {"x": 20, "y": 340, "w": 380, "h": 200, "fill": "#e8ecef", "border": "#55606b", "title": "랙 PC · 하네스 분석 (대상)", "note": "3"},
-    {"x": 410, "y": 340, "w": 370, "h": 200, "fill": "#f4eef7", "border": "#8a6f9a", "title": "개인 (직무 외) · 예약 작업", "note": "2", "group": "personal", "confine": true},
-    {"x": 800, "y": 340, "w": 380, "h": 360, "fill": "#f3efe2", "border": "#8a7a56", "title": "휴게실", "note": "대기 중"},
-    {"x": 20, "y": 560, "w": 760, "h": 140, "fill": "#ece6da", "border": "#9a9080", "title": "복도", "note": ""}
+    {
+      "x": 20,
+      "y": 20,
+      "w": 560,
+      "h": 300,
+      "fill": "#f7f3ea",
+      "border": "#8a8172",
+      "title": "회사 PC · 증빙·게시와 예약 작업",
+      "note": "1 + 5"
+    },
+    {
+      "x": 600,
+      "y": 20,
+      "w": 580,
+      "h": 300,
+      "fill": "#eef3fb",
+      "border": "#6f7d93",
+      "title": "회사 PC · 제품 검증 (제품 + 단계 담당)",
+      "note": "5 + 4"
+    },
+    {
+      "x": 20,
+      "y": 340,
+      "w": 380,
+      "h": 200,
+      "fill": "#e8ecef",
+      "border": "#55606b",
+      "title": "랙 PC · 하네스 분석 (대상)",
+      "note": "3"
+    },
+    {
+      "x": 410,
+      "y": 340,
+      "w": 370,
+      "h": 200,
+      "fill": "#f4eef7",
+      "border": "#8a6f9a",
+      "title": "개인 (직무 외) · 예약 작업",
+      "note": "2",
+      "group": "personal",
+      "confine": true
+    },
+    {
+      "x": 800,
+      "y": 340,
+      "w": 380,
+      "h": 360,
+      "fill": "#f3efe2",
+      "border": "#8a7a56",
+      "title": "휴게실",
+      "note": "대기 중"
+    },
+    {
+      "x": 20,
+      "y": 560,
+      "w": 760,
+      "h": 140,
+      "fill": "#ece6da",
+      "border": "#9a9080",
+      "title": "복도",
+      "note": ""
+    }
   ],
   "spots": {
-    "common": [[60,100],[190,100],[320,100],[450,100],[60,230],[190,230],[320,230],[450,230]],
-    "product": [[630,100],[770,100],[910,100],[1050,100],[630,230],[770,230],[910,230],[1050,230]],
-    "rack": [[50,450],[165,450],[280,450]],
-    "personal": [[430,450],[520,450],[610,450],[700,450]]
+    "common": [
+      [
+        60,
+        100
+      ],
+      [
+        190,
+        100
+      ],
+      [
+        320,
+        100
+      ],
+      [
+        450,
+        100
+      ],
+      [
+        60,
+        230
+      ],
+      [
+        190,
+        230
+      ],
+      [
+        320,
+        230
+      ],
+      [
+        450,
+        230
+      ]
+    ],
+    "product": [
+      [
+        620,
+        100
+      ],
+      [
+        730,
+        100
+      ],
+      [
+        840,
+        100
+      ],
+      [
+        950,
+        100
+      ],
+      [
+        1060,
+        100
+      ],
+      [
+        620,
+        230
+      ],
+      [
+        730,
+        230
+      ],
+      [
+        840,
+        230
+      ],
+      [
+        950,
+        230
+      ],
+      [
+        1060,
+        230
+      ]
+    ],
+    "rack": [
+      [
+        50,
+        450
+      ],
+      [
+        165,
+        450
+      ],
+      [
+        280,
+        450
+      ]
+    ],
+    "personal": [
+      [
+        430,
+        450
+      ],
+      [
+        520,
+        450
+      ],
+      [
+        610,
+        450
+      ],
+      [
+        700,
+        450
+      ]
+    ]
   },
   "agents": [
-    {"id": "proof", "name": "증빙·게시", "group": "common", "color": "#0c8599", "hat": "Beret", "place": "회사 PC · 에이전트"},
-    {"id": "jira", "name": "Jira 감시", "group": "common", "color": "#2f6fde", "hat": "Head", "place": "회사 PC · 예약 작업"},
-    {"id": "fota", "name": "FOTA·빌드", "group": "common", "color": "#7048e8", "hat": "Head", "place": "회사 PC · 예약 작업"},
-    {"id": "defect", "name": "결함 분석", "group": "common", "color": "#c2255c", "hat": "Head", "place": "회사 PC · 예약 작업"},
-    {"id": "sched", "name": "예약", "group": "common", "color": "#5c940d", "hat": "Head", "place": "회사 PC · 랙 PC · 예약 작업"},
-    {"id": "handover", "name": "인수인계", "group": "common", "color": "#868e96", "hat": "Head", "place": "회사 PC · 랙 PC · 예약 작업"},
-    {"id": "crxv", "name": "CRX", "group": "product", "color": "#1971c2", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "xvdv", "name": "XVD302", "group": "product", "color": "#0b7285", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "xvmv", "name": "XVM508", "group": "product", "color": "#5f3dc4", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "ix", "name": "IX3000", "group": "product", "color": "#2b8a3e", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "kp2", "name": "KP2", "group": "product", "color": "#e03131", "hat": "Cap", "place": "회사 PC · 제품 설정"},
-    {"id": "crxh", "name": "CRX 하네스", "group": "rack", "color": "#1864ab", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
-    {"id": "xvdh", "name": "XVD302 하네스", "group": "rack", "color": "#0b7285", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
-    {"id": "xvmh", "name": "XVM508 하네스", "group": "rack", "color": "#5f3dc4", "hat": "Hard", "place": "랙 PC · 하네스 대상"},
-    {"id": "p_csv", "name": "데이터 수집", "group": "personal", "color": "#74b816", "hat": "Beanie", "place": "회사 PC · 개인 예약 작업 (일봉 CSV + 주봉 데이터)"},
-    {"id": "p_sheet", "name": "자산관리", "group": "personal", "color": "#e67700", "hat": "Crown", "place": "회사 PC · 개인 예약 작업 (시트 갱신 + 평가액 비교)"}
+    {
+      "id": "proof",
+      "name": "증빙·게시",
+      "group": "common",
+      "color": "#0c8599",
+      "hat": "Beret",
+      "place": "회사 PC · 에이전트"
+    },
+    {
+      "id": "jira",
+      "name": "Jira 감시",
+      "group": "common",
+      "color": "#2f6fde",
+      "hat": "Head",
+      "place": "회사 PC · 예약 작업"
+    },
+    {
+      "id": "fota",
+      "name": "FOTA·빌드",
+      "group": "common",
+      "color": "#7048e8",
+      "hat": "Head",
+      "place": "회사 PC · 예약 작업"
+    },
+    {
+      "id": "defect",
+      "name": "결함 분석",
+      "group": "common",
+      "color": "#c2255c",
+      "hat": "Head",
+      "place": "회사 PC · 예약 작업"
+    },
+    {
+      "id": "sched",
+      "name": "예약",
+      "group": "common",
+      "color": "#5c940d",
+      "hat": "Head",
+      "place": "회사 PC · 랙 PC · 예약 작업"
+    },
+    {
+      "id": "handover",
+      "name": "인수인계",
+      "group": "common",
+      "color": "#868e96",
+      "hat": "Head",
+      "place": "회사 PC · 랙 PC · 예약 작업"
+    },
+    {
+      "id": "crxv",
+      "name": "CRX",
+      "group": "product",
+      "color": "#1971c2",
+      "hat": "Cap",
+      "place": "회사 PC · 제품 설정"
+    },
+    {
+      "id": "xvdv",
+      "name": "XVD302",
+      "group": "product",
+      "color": "#0b7285",
+      "hat": "Cap",
+      "place": "회사 PC · 제품 설정"
+    },
+    {
+      "id": "xvmv",
+      "name": "XVM508",
+      "group": "product",
+      "color": "#5f3dc4",
+      "hat": "Cap",
+      "place": "회사 PC · 제품 설정"
+    },
+    {
+      "id": "ix",
+      "name": "IX3000",
+      "group": "product",
+      "color": "#2b8a3e",
+      "hat": "Cap",
+      "place": "회사 PC · 제품 설정"
+    },
+    {
+      "id": "kp2",
+      "name": "KP2",
+      "group": "product",
+      "color": "#e03131",
+      "hat": "Cap",
+      "place": "회사 PC · 제품 설정"
+    },
+    {
+      "id": "r_review",
+      "name": "리뷰·TC 작성",
+      "group": "product",
+      "color": "#495057",
+      "hat": "Glass",
+      "place": "회사 PC · 단계 담당 (커밋 리뷰와 TC 작성)"
+    },
+    {
+      "id": "r_v1",
+      "name": "검증1 실행",
+      "group": "product",
+      "color": "#d9480f",
+      "hat": "Hard",
+      "place": "회사 PC · 단계 담당 (장비 검증, 실행자 bench-A)"
+    },
+    {
+      "id": "r_v2",
+      "name": "검증2 실행",
+      "group": "product",
+      "color": "#862e9c",
+      "hat": "Band",
+      "place": "회사 PC · 단계 담당 (반대 검증, 실행자 bench-B)"
+    },
+    {
+      "id": "r_build",
+      "name": "커밋 빌드",
+      "group": "product",
+      "color": "#087f5b",
+      "hat": "Horn",
+      "place": "회사 PC · 단계 담당 (현황판 빌드 시작 버튼)"
+    },
+    {
+      "id": "crxh",
+      "name": "CRX 하네스",
+      "group": "rack",
+      "color": "#1864ab",
+      "hat": "Hard",
+      "place": "랙 PC · 하네스 대상"
+    },
+    {
+      "id": "xvdh",
+      "name": "XVD302 하네스",
+      "group": "rack",
+      "color": "#0b7285",
+      "hat": "Hard",
+      "place": "랙 PC · 하네스 대상"
+    },
+    {
+      "id": "xvmh",
+      "name": "XVM508 하네스",
+      "group": "rack",
+      "color": "#5f3dc4",
+      "hat": "Hard",
+      "place": "랙 PC · 하네스 대상"
+    },
+    {
+      "id": "p_csv",
+      "name": "데이터 수집",
+      "group": "personal",
+      "color": "#74b816",
+      "hat": "Beanie",
+      "place": "회사 PC · 개인 예약 작업 (일봉 CSV + 주봉 데이터)"
+    },
+    {
+      "id": "p_sheet",
+      "name": "자산관리",
+      "group": "personal",
+      "color": "#e67700",
+      "hat": "Crown",
+      "place": "회사 PC · 개인 예약 작업 (시트 갱신 + 평가액 비교)"
+    }
   ],
-  "pipeline": {"_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.", "CRX": "crxv", "XVD302": "xvdv", "XVM": "xvmv", "IX": "ix", "KP2": "kp2"},
-  "external": {"_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.", "url": "", "group": "personal", "showDoing": false},
-  "jira": {"_comment": "Jira 를 읽기만 해서 캐릭터에 건수를 붙인다(쓰지 않는다). 로그인 정보는 tc-review 스킬 설정을 쓴다. seenFile 이 있으면 그 파일의 baselineAt 이후 등록분 중 checked 에 없는 것만 센다.",
-    "enabled": true, "minutes": 10,
+  "pipeline": {
+    "_comment": "작업 파일의 config 값 -> 캐릭터 id. 여기 있는 제품만 queue 의 작업 상태를 캐릭터에 붙인다.",
+    "CRX": "crxv",
+    "XVD302": "xvdv",
+    "XVM": "xvmv",
+    "IX": "ix",
+    "KP2": "kp2"
+  },
+  "external": {
+    "_comment": "집 PC가 올리는 상태 주소(https). 비어 있으면 읽지 않는다. showDoing 이 false 면 상태(작업 중/대기 등)만 받고 하는 일 설명은 버린다.",
+    "url": "",
+    "group": "personal",
+    "showDoing": false
+  },
+  "jira": {
+    "_comment": "Jira 를 읽기만 해서 캐릭터에 건수를 붙인다(쓰지 않는다). 로그인 정보는 tc-review 스킬 설정을 쓴다. seenFile 이 있으면 그 파일의 baselineAt 이후 등록분 중 checked 에 없는 것만 센다.",
+    "enabled": true,
+    "minutes": 10,
     "checks": [
-      {"agent": "jira", "label": "내 담당 검토 일감", "jql": "assignee = currentUser() AND status = \"검토\" ORDER BY updated DESC"},
-      {"agent": "defect", "label": "1차 확인 기록이 없는 신규 결함", "jql": "project in (IX, CRX3212, TRX, XVM, XVD302) AND issuetype = Bug AND created > \"{baseline}\" ORDER BY created DESC", "seenFile": "C:\\Users\\psj\\.claude\\skills\\defect-triage\\state\\triage-seen.json"}
-    ]},
-  "signals": {"_comment": "자산 시트 웹앱이 계산한 슈퍼트렌드 전환(BUY/SELL)을 agent 캐릭터에 붙인다. 토큰은 tokenFile 에 한 줄로 직접 넣는다(이 설정 파일에는 적지 않는다). 화면에만 쓰고 공유 폴더에는 저장하지 않는다.",
-    "enabled": true, "agent": "p_sheet", "url": "https://script.google.com/macros/s/AKfycbyCrvgMw_Q6u8DS8UkFppfBta_5NsTVEa5gHL1-kh0v2hPbsb38eUo6gDxew-0EDpLU/exec",
-    "tokenFile": "C:\\Users\\psj\\Desktop\\각\\위젯\\widget_token.txt", "minutes": 30},
+      {
+        "agent": "jira",
+        "label": "내 담당 검토 일감",
+        "jql": "assignee = currentUser() AND status = \"검토\" ORDER BY updated DESC"
+      },
+      {
+        "agent": "defect",
+        "label": "1차 확인 기록이 없는 신규 결함",
+        "jql": "project in (IX, CRX3212, TRX, XVM, XVD302) AND issuetype = Bug AND created > \"{baseline}\" ORDER BY created DESC",
+        "seenFile": "C:\\Users\\psj\\.claude\\skills\\defect-triage\\state\\triage-seen.json"
+      }
+    ]
+  },
+  "signals": {
+    "_comment": "자산 시트 웹앱이 계산한 슈퍼트렌드 전환(BUY/SELL)을 agent 캐릭터에 붙인다. 토큰은 tokenFile 에 한 줄로 직접 넣는다(이 설정 파일에는 적지 않는다). 화면에만 쓰고 공유 폴더에는 저장하지 않는다.",
+    "enabled": true,
+    "agent": "p_sheet",
+    "url": "https://script.google.com/macros/s/AKfycbyCrvgMw_Q6u8DS8UkFppfBta_5NsTVEa5gHL1-kh0v2hPbsb38eUo6gDxew-0EDpLU/exec",
+    "tokenFile": "C:\\Users\\psj\\Desktop\\각\\위젯\\widget_token.txt",
+    "minutes": 30
+  },
   "localChecks": [
-    {"id": "p_csv", "openLabel": "일별 폴더 열기", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\일별_{date}\\시트입력_{date}.json", "days": [0, 1, 2, 3, 4], "due": "07:20", "note": "평일 07:00 시세 받기", "links": [{"label": "일봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071102"}]},
-    {"id": "p_sheet", "path": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\sheet_backup\\{date}", "days": [0, 1, 2, 3, 4], "due": "08:10", "note": "평일 07:45 시트 반영", "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv", "showAmount": true, "links": [{"label": "요약대시보드 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=2137730434"}, {"label": "포트폴리오 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=218607770"}, {"label": "자산 대시보드", "url": "https://claude.ai/artifact/Rj2epL1PMyZaqHXXZSZpha"}]},
-    {"id": "p_csv", "openLabel": "주간 폴더 열기", "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\주간_{date}", "days": [0], "due": "10:30", "note": "월요일 10:00 주간 점검", "links": [{"label": "주봉데이터 탭", "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071028"}]}
+    {
+      "id": "p_csv",
+      "openLabel": "일별 폴더 열기",
+      "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\일별_{date}\\시트입력_{date}.json",
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "due": "07:20",
+      "note": "평일 07:00 시세 받기",
+      "links": [
+        {
+          "label": "일봉데이터 탭",
+          "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071102"
+        }
+      ]
+    },
+    {
+      "id": "p_sheet",
+      "path": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\sheet_backup\\{date}",
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "due": "08:10",
+      "note": "평일 07:45 시트 반영",
+      "totals": "C:\\Users\\psj\\Desktop\\각\\weekly_reports\\_내부\\daily_total.csv",
+      "showAmount": true,
+      "links": [
+        {
+          "label": "요약대시보드 탭",
+          "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=2137730434"
+        },
+        {
+          "label": "포트폴리오 탭",
+          "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=218607770"
+        },
+        {
+          "label": "자산 대시보드",
+          "url": "https://claude.ai/artifact/Rj2epL1PMyZaqHXXZSZpha"
+        }
+      ]
+    },
+    {
+      "id": "p_csv",
+      "openLabel": "주간 폴더 열기",
+      "path": "C:\\Users\\psj\\Desktop\\각\\csv_export\\주간_{date}",
+      "days": [
+        0
+      ],
+      "due": "10:30",
+      "note": "월요일 10:00 주간 점검",
+      "links": [
+        {
+          "label": "주봉데이터 탭",
+          "url": "https://docs.google.com/spreadsheets/d/1yz02S78bLT5QOz-oaCNU0mYhSEqKckDqlM6-NF_y4jE/edit#gid=710071028"
+        }
+      ]
+    }
   ]
 }

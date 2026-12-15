@@ -622,6 +622,51 @@ def _job_row_request(row, job):
     return row
 
 
+def _role_agents(rows):
+    """단계 담당 캐릭터(리뷰·TC, 검증1, 검증2, 커밋 빌드)의 상태. 현황판 줄에서 계산한다."""
+    def keys(rs):
+        ks = [str(r.get("issueKey") or r.get("id")) for r in rs]
+        return ", ".join(ks[:3]) + (" 외 %d건" % (len(ks) - 3) if len(ks) > 3 else "")
+
+    def agent(running, stopped, queued, idle, run_text):
+        parts = []
+        if running:
+            parts.append(run_text)
+        if stopped:
+            parts.append("멈춤 %d건(%s)" % (len(stopped), keys(stopped)))
+        for label, rs in queued:
+            if rs:
+                parts.append("%s %d건(%s)" % (label, len(rs), keys(rs)))
+        state = "작업 중" if running else ("확인 필요" if stopped else "대기")
+        return {"state": state, "doing": (" · ".join(parts) or idle)[:200], "updatedAt": now_iso(),
+                "done": None, "unit": None, "pc": "company"}
+
+    live = [r for r in rows if not r.get("done")]
+    step = lambda r, k: (r.get("steps") or {}).get(k)
+    req = lambda r: r.get("request") or {}
+    out = {}
+    rv_run = [r for r in live if step(r, "review") == "진행 중" or step(r, "tc") == "진행 중"]
+    rv_wait = [r for r in live if step(r, "review") == "대기"]
+    out["r_review"] = agent(rv_run, [r for r in live if step(r, "review") == "실패"], [("리뷰 대기", rv_wait)],
+                            "기다리는 커밋 없음", "리뷰·TC 작성 중: %s" % keys(rv_run))
+    for aid, st, label in (("r_v1", "verify1", "검증1"), ("r_v2", "verify2", "검증2")):
+        run = [r for r in live if step(r, st) == "진행 중"]
+        stopped = [r for r in live if req(r).get("step") == st and req(r).get("state") == "멈춤"]
+        asked = [r for r in live if req(r).get("step") == st and req(r).get("state") == "요청됨"]
+        ready = [r for r in live if r.get("canStart") == st]
+        text = ""
+        if run:
+            r = run[0]
+            dev = req(r).get("device")
+            text = "%s %s 진행 중%s" % (keys(run), label, " (%s)" % dev if dev and st == "verify1" else "")
+        out[aid] = agent(run, stopped, [("요청됨", asked), ("시작 버튼 대기", [r for r in ready if r not in stopped])],
+                         "돌릴 %s 없음" % label, text)
+    b_run = [r for r in live if r.get("now") == "검증1 빌드 중"]
+    b_wait = [r for r in live if r.get("now") == "검증1 빌드 대기"]
+    out["r_build"] = agent(b_run, [], [("빌드 대기", b_wait)], "빌드를 기다리는 일감 없음", "빌드 중: %s" % keys(b_run))
+    return out
+
+
 def load_pipeline(out):
     """queue\\*.json 을 읽어 단계별 대기 건수를 세고, 제품 캐릭터(office_config.json 의 pipeline)에 붙인다."""
     import glob
@@ -670,6 +715,10 @@ def load_pipeline(out):
     for r in rows:
         r.pop("_path", None)
         r.pop("_reviewing", None)
+    try:
+        out["agents"].update(_role_agents(rows))
+    except Exception:
+        pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
     try:
