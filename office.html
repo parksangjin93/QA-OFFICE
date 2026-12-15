@@ -528,7 +528,12 @@ h1,h2{margin:0}
         };
         now.appendChild(ab);
       }
-      if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) { now.appendChild(reqBtn(j, 'verify1', false, dv)); });
+      if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) {
+        var why = (j.deviceBlocked || {})[dv];
+        if (!why) { now.appendChild(reqBtn(j, 'verify1', false, dv)); return; }
+        var bl = document.createElement('div'); bl.textContent = dv + ' 연결 안 됨: ' + why;
+        bl.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#b42318;font-size:12px'; now.appendChild(bl);
+      });
       else if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
       if (rq && rq.state === '요청됨') now.appendChild(reqBtn(j, rq.step, true));
       if (j.canBuild) {

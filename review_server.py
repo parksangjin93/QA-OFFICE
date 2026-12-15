@@ -321,6 +321,53 @@ def _firmware_ready(job):
     return ready
 
 
+_DEV_SEEN = {"at": 0, "adb": None, "coterm": None}
+ADB_EXE = r"C:\adb\adb.exe"
+V2_NONE_MSG = "검증1 에서 판정된 TC 가 없습니다(전부 미실행). 검증2 가 다시 볼 것이 없습니다. 검증1 을 다시 돌려야 합니다."
+
+
+def _device_blocked(device):
+    """검증1 을 이 장비로 지금 시작하면 바로 멈출 이유. 없거나 확인하지 못하면 ''.
+
+    bench_map.json 의 verify_checks 에 적힌 장비만 본다: adb(시리얼이 adb devices 에 device 로 보여야 함),
+    coterm(릴레이를 쥔 CoTerm 의 로컬 주소가 응답해야 함). 30초 동안 기억한다.
+    """
+    try:
+        chk = (json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("verify_checks") or {}).get(device)
+    except Exception:
+        return ""
+    if not isinstance(chk, dict):
+        return ""
+    c = _DEV_SEEN
+    if time.time() - c["at"] > 30:
+        try:
+            r = subprocess.run([ADB_EXE, "devices"], capture_output=True, text=True, timeout=15, creationflags=0x08000000)
+            c["adb"] = set(ln.split()[0] for ln in r.stdout.splitlines()[1:] if ln.strip().endswith("device")) if r.returncode == 0 else None
+        except Exception:
+            c["adb"] = None
+        try:
+            import urllib.request
+            urllib.request.urlopen("http://127.0.0.1:8767/", timeout=3).close()
+            c["coterm"] = True
+        except Exception as e:
+            c["coterm"] = True if hasattr(e, "code") else False      # HTTP 오류 응답도 떠 있는 것이다
+        c["at"] = time.time()
+    why = []
+    if chk.get("coterm") and c["coterm"] is False:
+        why.append("CoTerm 이 꺼져 있음")
+    if chk.get("adb") and c["adb"] is not None and str(chk["adb"]) not in c["adb"]:
+        why.append("adb 에 안 보임(%s)" % chk["adb"])
+    return ", ".join(why)
+
+
+def _verify2_empty(job):
+    """검증1 은 끝났는데 판정된 TC(통과·실패·확인 필요)가 하나도 없으면 True."""
+    counts = (job.get("verify1") or {}).get("counts")
+    if not isinstance(counts, dict) or not counts:
+        return False
+    return not any(counts.get(k) for k in ("통과", "실패", "확인 필요"))
+
+
 FW_WAIT_MSG = "커밋 %s 빌드 이미지가 아직 없습니다. 태그 빌드가 끝나 이미지가 생기면 시작 버튼이 나옵니다."
 
 
@@ -467,6 +514,10 @@ def act_verify_request(body):
         raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
     if step == "verify1" and _firmware_ready(job) is False:
         raise Refused(FW_WAIT_MSG % str(job.get("sha") or "")[:6])
+    if step == "verify1" and _device_blocked(device):
+        raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (device, _device_blocked(device)))
+    if step == "verify2" and _verify2_empty(job):
+        raise Refused(V2_NONE_MSG)
     job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다." % (
@@ -618,6 +669,13 @@ def _job_row_request(row, job):
             if product:
                 row["canBuild"] = product
         row["request"] = {"step": "verify1", "state": row["now"][4:], "at": None, "device": None, "why": why}
+    if can == "verify2" and _verify2_empty(job):
+        can = None
+        row["now"] = "검증2 대상 없음"
+        row["request"] = {"step": "verify2", "state": "대상 없음", "at": None, "device": None, "why": V2_NONE_MSG}
+    if can == "verify1":
+        blocked = dict((d, _device_blocked(d)) for d in row["devices"])
+        row["deviceBlocked"] = dict((d, w) for d, w in blocked.items() if w)
     row["canStart"] = can
     return row
 
