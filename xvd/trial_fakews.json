@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {"id": "W01", "name": "가짜 서버 7.1: 접속, X-Dms 헤더, 서버 Ping 에 Pong", "steps": [
+      {"do": "fake_ws", "opts": {"ver": "7.1", "ping_every": 10}},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected", "timeout": 90},
+      {"do": "ws_wait", "ev": "handshake", "match": {"x_dms": "^Ver=7\\.1; ", "request": "^GET /dms7ws "}, "timeout": 30},
+      {"do": "wait", "pattern": "WS keepalive ping enabled: server DMS version 7\\.1", "timeout": 30},
+      {"do": "ws_wait", "ev": "frame_rx", "match": {"op": "^pong$"}, "count": 2, "timeout": 60},
+      {"do": "wait", "pattern": "WS pong tx len=4", "timeout": 30},
+      {"do": "ws_absent", "ev": "frame_rx", "match": {"op": "^close$"}}
+    ]},
+    {"id": "W02", "name": "가짜 서버 7.0: keepalive ping 을 켜지 않음", "steps": [
+      {"do": "fake_ws", "opts": {"ver": "7.0"}},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "WS server DMS version: 7\\.0", "timeout": 90},
+      {"do": "ws_wait", "ev": "response", "match": {"x_dms": "^Ver=7\\.0$"}, "timeout": 30},
+      {"do": "sleep", "seconds": 20},
+      {"do": "absent", "pattern": "WS keepalive ping enabled"},
+      {"do": "ws_absent", "ev": "frame_rx", "match": {"op": "^ping$"}}
+    ]}
+  ]
+}

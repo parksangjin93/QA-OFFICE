@@ -52,6 +52,14 @@ ACC_CH, ACC_ALIAS = 1, "OBD PRO"       # 2026-12-11 사용자: XVD-302 ACC 는 C
 RE_SOUND = re.compile(r"SOUND|SPEAKER|VOLUME|BEEP|BUZZ", re.I)
 RE_FORBID = re.compile(r"WIFI|APN|PASS|SERVER|URL|SSID|_IP$|PORT$|DRID|VEHICLE", re.I)
 RE_KEY = re.compile(r"^[A-Za-z0-9_]+$")
+# 가짜 WebSocket 서버 (tools\fake_dms_ws.py). 장비는 adb reverse 로 USB 를 거쳐 PC 의 이 포트에 붙는다.
+WS_PORT = 18080
+WS_URL = f"ws://127.0.0.1:{WS_PORT}/dms7ws"
+WS_KEY = "NET_URL"                  # 이 키는 fake_ws 스텝만, 위 주소로만 바꾼다
+WS_SERVER = Path(__file__).resolve().parent.parent / "tools" / "fake_dms_ws.py"
+WS_OPTS = {"ver": str, "ping_every": float, "ping_payload": int, "redirect": str, "redirect_count": int, "status": int,
+           "bad_accept": bool, "close_after": float, "close_code": int, "no_pong": bool}
+RE_WS_REDIRECT = re.compile(rf"^(/[A-Za-z0-9_./-]*|ws://127\.0\.0\.1:{WS_PORT}/[A-Za-z0-9_./-]*)$")
 
 
 def say(*a):
@@ -244,6 +252,7 @@ class Runner:
         self.ev = open(self.dir / "events.jsonl", "w", encoding="utf-8", newline="\n")
         self.results = []
         self.backed_up = None       # {"md5": ..., "sd": bool}
+        self.ws = None              # 가짜 서버가 떠 있으면 {"proc", "log", "stop"}
 
     def event(self, **kw):
         kw["at"] = time.strftime("%H:%M:%S")
@@ -273,10 +282,105 @@ class Runner:
             time.sleep(2)
         return None
 
+    # ---- 가짜 WebSocket 서버
+    def ws_reverse(self, seconds=0):
+        """adb reverse 를 건다. 재부팅하면 풀리므로, seconds 를 주면 그동안 2초마다 다시 건다(백그라운드)."""
+        def once():
+            try:
+                return self.adb.run("reverse", f"tcp:{WS_PORT}", f"tcp:{WS_PORT}", timeout=10)[0] == 0
+            except Exception:                           # noqa: BLE001
+                return False
+        if not seconds:
+            return once()
+        stop = self.ws["stop"]
+
+        def loop():
+            end = time.time() + seconds
+            while time.time() < end and not stop.is_set():
+                once()
+                time.sleep(2)
+        threading.Thread(target=loop, daemon=True).start()
+        return True
+
+    def ws_start(self, cid, opts):
+        """가짜 서버를 띄우고 NET_URL 을 그 주소로 바꾼다(다음 재부팅부터 적용). 원복은 TC 끝의 설정 원복이 한다."""
+        if self.ws:
+            return False, "가짜 서버가 이미 떠 있음(한 TC 에 한 번)"
+        args = []
+        for k, v in (opts or {}).items():
+            if k not in WS_OPTS:
+                return False, f"모르는 가짜 서버 옵션: {k}"
+            if k == "redirect" and not RE_WS_REDIRECT.match(str(v)):
+                return False, "redirect 는 /경로 또는 이 가짜 서버 주소만 된다"
+            if WS_OPTS[k] is bool:
+                if v:
+                    args.append("--" + k.replace("_", "-"))
+            else:
+                args += ["--" + k.replace("_", "-"), str(WS_OPTS[k](v))]
+        log = self.dir / f"ws_{cid}.jsonl"
+        out = open(self.dir / f"ws_{cid}_stdout.txt", "w", encoding="utf-8")
+        proc = subprocess.Popen([sys.executable, str(WS_SERVER), "--port", str(WS_PORT), "--log", str(log)] + args,
+                                stdout=out, stderr=subprocess.STDOUT)
+        time.sleep(1.5)
+        if proc.poll() is not None:
+            return False, f"가짜 서버가 뜨지 않음(포트 {WS_PORT} 사용 중일 수 있다)"
+        self.ws = {"proc": proc, "log": log, "stop": threading.Event(), "out": out}
+        self.col.mark(f"가짜 WS 서버 시작: 포트 {WS_PORT}, 옵션 {opts or {}}")
+        ok, note = self.setting_apply({WS_KEY: WS_URL}, allow_ws=True)
+        if not ok:
+            self.ws_stop()
+            return False, note
+        self.ws_reverse()
+        return True, ""
+
+    def ws_stop(self):
+        if not self.ws:
+            return
+        w, self.ws = self.ws, None
+        w["stop"].set()
+        try:
+            w["proc"].terminate()
+            w["proc"].wait(timeout=10)
+        except Exception:                               # noqa: BLE001
+            pass
+        w["out"].close()
+        try:
+            self.adb.run("reverse", "--remove", f"tcp:{WS_PORT}", timeout=10)
+        except Exception:                               # noqa: BLE001
+            pass
+        self.col.mark("가짜 WS 서버 끝")
+
+    def ws_events(self):
+        """가짜 서버 기록을 [(줄 번호, dict)] 로."""
+        out = []
+        try:
+            with open(self.ws["log"], encoding="utf-8") as f:
+                for no, line in enumerate(f, 1):
+                    try:
+                        out.append((no, json.loads(line)))
+                    except ValueError:
+                        pass
+        except OSError:
+            pass
+        return out
+
+    def ws_match(self, st):
+        """st 의 ev 와 match(필드: 정규식)에 맞는 사건들."""
+        want = st.get("match") or {}
+        hits = []
+        for no, e in self.ws_events():
+            if e.get("ev") != st["ev"]:
+                continue
+            if all(re.search(str(rx), str(e.get(k, ""))) for k, rx in want.items()):
+                hits.append((no, e))
+        return hits
+
     def reboot(self):
         start = self.col.count()
         self.col.mark("reboot 보냄")
         self.adb.run("shell", "sync; reboot", timeout=30)
+        if self.ws:
+            self.ws_reverse(120)        # 재부팅하면 adb reverse 가 풀린다. 앱이 붙기 전에 다시 걸리게 한다
         hit = self.wait_boot(start)
         time.sleep(10)              # 부팅 완료 직후는 셸 명령이 느리다
         return start, hit
@@ -294,12 +398,14 @@ class Runner:
         return start, hit
 
     # ---- 설정
-    def setting_apply(self, kv):
+    def setting_apply(self, kv, allow_ws=False):
         for k, v in kv.items():
             if not RE_KEY.match(k) or "\n" in str(v) or "'" in str(v) or "|" in str(v):
                 return False, f"키·값 형식이 안 맞음: {k}"
             if RE_SOUND.search(k) and str(v) != "0":
                 return False, f"소리 관련 키는 0 만 넣는다: {k}"
+            if allow_ws and k == WS_KEY and str(v) == WS_URL:
+                continue                # fake_ws 스텝이 넣는 한 가지 값만 예외
             if RE_FORBID.search(k):
                 return False, f"넣지 않기로 한 키(네트워크·서버·계정): {k}"
         if not self.backed_up:
@@ -398,6 +504,31 @@ class Runner:
                         note = "" if ok else "출력에 기대 문자열이 없음"
                 elif do == "sleep":
                     time.sleep(float(st["seconds"]))
+                elif do == "fake_ws":
+                    ok, note = self.ws_start(cid, st.get("opts"))
+                    changed = changed or bool(self.backed_up)
+                    rec.update(opts=st.get("opts") or {}, url=WS_URL, log=str(self.ws["log"]) if self.ws else "")
+                elif do in ("ws_wait", "ws_absent"):
+                    if not self.ws:
+                        ok, note = False, "fake_ws 스텝이 먼저 있어야 함"
+                    elif do == "ws_wait":
+                        need, end, hits = int(st.get("count", 1)), time.time() + float(st.get("timeout", 60)), []
+                        while time.time() < end:
+                            hits = self.ws_match(st)
+                            if len(hits) >= need:
+                                break
+                            time.sleep(1.5)
+                        ok = len(hits) >= need
+                        rec.update(ev=st["ev"], match=st.get("match") or {}, need=need, found=len(hits),
+                                   ws_lines=[n for n, _ in hits[:20]], first=hits[0][1] if hits else None)
+                        note = "" if ok else f"{st.get('timeout', 60)}초 안에 {need}건이 안 됨(나온 것 {len(hits)}건)"
+                    else:
+                        time.sleep(float(st.get("after", 3)))
+                        hits = self.ws_match(st)
+                        ok = not hits
+                        rec.update(ev=st["ev"], match=st.get("match") or {}, found=len(hits), ws_lines=[n for n, _ in hits[:20]],
+                                   first=hits[0][1] if hits else None, total_lines=len(self.ws_events()))
+                        note = "" if ok else "나오면 안 되는 사건이 나옴"
                 else:
                     ok, note = False, f"모르는 스텝: {do}"
             except Exception as e:                      # noqa: BLE001
@@ -407,8 +538,9 @@ class Runner:
             steps.append(rec)
             say(f"  {cid} 스텝 {no} {do}: {'OK' if ok else 'NG ' + note}")
             if not ok:
-                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle") else "실패"
+                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "fake_ws") else "실패"
                 break
+        self.ws_stop()                  # 가짜 서버를 내리고 adb reverse 를 푼다(설정 원복은 아래에서)
         restore_note = ""
         if self.backed_up:
             if self.setting_restore():
@@ -440,6 +572,7 @@ class Runner:
                     say("설정 원복 실패 -> 남은 TC 를 돌리지 않음")
                     break
         finally:
+            self.ws_stop()
             time.sleep(3)
             post = {"version": self.version(), "md5": self.md5(INI)}
             self.event(kind="run_end", **post)
@@ -455,6 +588,8 @@ class Runner:
                         extra = f" L{s['line']}"
                     elif s.get("boot_line"):
                         extra = f" 부팅 완료 L{s['boot_line']}"
+                    elif s.get("ws_lines"):
+                        extra = f" ws_{r['id']}.jsonl L" + ",L".join(str(n) for n in s["ws_lines"][:6]) + f" ({s.get('found')}건)"
                     lines.append(f"    {s['no']}. {s['do']} {'OK' if s['ok'] else 'NG'}{extra} {s.get('note', '')}".rstrip())
                 if r["restore"]:
                     lines.append(f"    원복: {r['restore']}")
