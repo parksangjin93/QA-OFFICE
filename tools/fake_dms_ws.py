@@ -13,7 +13,7 @@ PC 의 127.0.0.1 에서만 듣는다. 장비는 `adb reverse tcp:<포트> tcp:<�
     --redirect URL     첫 핸드셰이크에 302 Location: URL 로 답한다 (--redirect-count 번까지)
     --status 503       핸드셰이크에 101 대신 이 상태로 답한다
     --bad-accept       Sec-WebSocket-Accept 를 틀리게 보낸다
-    --close-after 30   접속 N초 뒤 Close 프레임(--close-code)을 보내고 끊는다
+    --close-after 30   접속 N초 뒤 Close 프레임(--close-code)을 보내고, 상대의 Close 응답을 5초까지 받아 적은 뒤 끊는다
     --no-pong          장비가 보낸 Ping 에 Pong 을 안 돌려준다
     --run-for 120      N초 뒤 서버를 끝낸다 (0 = 계속)
 
@@ -148,6 +148,21 @@ def handle(sock, addr, cid, a, log, state):
                 with wlock:
                     sock.sendall(make_frame(8, struct.pack(">H", a.close_code)))
                 log(cid, "frame_tx", op="close", code=a.close_code)
+                # 상대의 Close 응답을 5초까지 받아 기록한 뒤 끊는다(바로 끊으면 응답을 보냈는지 알 수 없다).
+                end = time.time() + 5
+                while time.time() < end and not state["stop"].is_set():
+                    try:
+                        fin, rsv, op, masked, ln, data = read_frame(sock)
+                    except socket.timeout:
+                        continue
+                    rec = dict(op=OPNAME.get(op, str(op)), fin=fin, len=ln, masked=masked)
+                    if op == 8 and ln >= 2:
+                        rec["code"] = struct.unpack(">H", data[:2])[0]
+                    log(cid, "frame_rx", after_close=True, **rec)
+                    if op == 8:
+                        break
+                else:
+                    log(cid, "close_reply_timeout", waited=5)
                 return
             if next_ping and now >= next_ping:
                 nping += 1
@@ -179,6 +194,10 @@ def handle(sock, addr, cid, a, log, state):
     except (ConnectionError, OSError) as e:
         log(cid, "closed", why=type(e).__name__)
     finally:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         try:
             sock.close()
         except OSError:

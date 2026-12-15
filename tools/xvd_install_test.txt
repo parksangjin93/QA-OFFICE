@@ -1,0 +1,6 @@
+[16:59:18] 설치 전: 8d5a65_261208
+[16:59:18] push 시작 (772MB)
+[17:00:52]   push: C:\qa-bench\fw_test\XVD-302_85033d_261211.img: 1 file pushed, 0 skipped. 8.2 MB/s (808593556 bytes in 94.529s)
+[17:01:07] md5 일치, program 폴더로 옮김. adb reboot
+[17:05:28] 설치 후: 85033d_261211
+RESULT OK 85033d_261211

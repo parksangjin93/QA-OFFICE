@@ -382,6 +382,11 @@ class Runner:
         if self.ws:
             self.ws_reverse(120)        # 재부팅하면 adb reverse 가 풀린다. 앱이 붙기 전에 다시 걸리게 한다
         hit = self.wait_boot(start)
+        # 수집이 1.5초 늦어서 'reboot 보냄' 표시 뒤에도 앞 부팅의 줄이 들어온다(2026-12-15 XVD302-715 TC-08 에서
+        # 앞 부팅의 실서버 접속 줄이 absent 에 걸림). wait/absent 는 새 부팅의 줄만 보게 파일이 바뀐 표시 뒤로 옮긴다.
+        sw = self.col.find_mark("로그 파일 바뀜", start)
+        if sw is not None:
+            start = sw + 1
         time.sleep(10)              # 부팅 완료 직후는 셸 명령이 느리다
         return start, hit
 

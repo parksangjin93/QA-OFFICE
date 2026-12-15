@@ -158,6 +158,37 @@ def main():
     (op, data), ev, _ = run(["--close-after", "1", "--close-code", "1001"], t6)
     check("서버 Close 1001", op == 8 and struct.unpack(">H", data[:2])[0] == 1001)
 
+    # 7. 서버 Close 뒤 클라이언트가 Close 로 응답 -> 그 응답이 기록되고 서버가 TCP 를 끊는다
+    def t7():
+        s, head, _ = handshake(PORT)
+        s.settimeout(5)
+        op, data = recv_frame(s)
+        s.sendall(client_frame(8, data[:2]))
+        t0 = time.time()
+        try:
+            end = s.recv(16)
+        except OSError:
+            end = None
+        s.close()
+        return op, end, time.time() - t0
+    (op, end, took), ev, _ = run(["--close-after", "1", "--close-code", "1000"], t7)
+    rx = [e for e in ev if e["ev"] == "frame_rx" and e.get("op") == "close" and e.get("after_close")]
+    check("Close 응답 기록", op == 8 and len(rx) == 1 and rx[0].get("code") == 1000, str(rx[:1]))
+    check("Close 응답 뒤 서버가 TCP 끊음", end == b"" and took < 2, "%.2fs" % took)
+
+    # 8. 서버 Close 뒤 클라이언트가 응답 없이 버팀 -> 5초 뒤 close_reply_timeout
+    def t8():
+        s, head, _ = handshake(PORT)
+        s.settimeout(9)
+        recv_frame(s)
+        try:
+            s.recv(16)
+        except OSError:
+            pass
+        s.close()
+    _, ev, _ = run(["--close-after", "1"], t8)
+    check("Close 응답 없으면 timeout 기록", any(e["ev"] == "close_reply_timeout" for e in ev))
+
     print("\n결과:", "전부 통과" if ok else "실패 있음")
     return 0 if ok else 1
 
