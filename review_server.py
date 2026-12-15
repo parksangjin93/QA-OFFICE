@@ -300,6 +300,30 @@ def _verify1_scope(job_id):
         return None
 
 
+_FW_SEEN = {}
+
+
+def _firmware_ready(job):
+    """검증1 에서 올릴 빌드 이미지가 있는지. 있으면 True, 없으면 False, 확인하지 못하면 None(막지 않는다).
+
+    무인 실행이 보는 것과 같은 함수(verify_report.find_firmware)로 본다. 폴더를 매번 읽지 않게 60초 동안 기억한다.
+    """
+    key = "%s|%s" % (job.get("id"), job.get("sha"))
+    c = _FW_SEEN.get(key)
+    if c and time.time() - c[0] < 60:
+        return c[1]
+    try:
+        import verify_report
+        ready = bool(verify_report.find_firmware(job, BASE))
+    except Exception:
+        ready = None
+    _FW_SEEN[key] = (time.time(), ready)
+    return ready
+
+
+FW_WAIT_MSG = "커밋 %s 빌드 이미지가 아직 없습니다. 태그 빌드가 끝나 이미지가 생기면 시작 버튼이 나옵니다."
+
+
 def act_verify_request(body):
     """현황판의 시작 버튼. 작업 파일에 요청만 적는다. 실제 시작은 랙 PC 의 verify_trigger.py 가 한다."""
     jid, step = str(body.get("job") or ""), str(body.get("step") or "")
@@ -329,6 +353,8 @@ def act_verify_request(body):
         raise Refused("지금은 %s 을 시작할 수 없는 상태입니다." % REQ_LABEL[step])
     if step == "verify1" and _verify1_scope(jid) == 0:
         raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
+    if step == "verify1" and _firmware_ready(job) is False:
+        raise Refused(FW_WAIT_MSG % str(job.get("sha") or "")[:6])
     job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다." % (
@@ -460,6 +486,12 @@ def _job_row_request(row, job):
     row["devices"] = _verify_devices(job)
     if not row["devices"]:
         can = None
+    if can == "verify1" and _firmware_ready(job) is False:
+        # 이미지가 없으면 눌러도 무인 실행이 바로 멈춘다. 버튼 대신 기다리는 이유를 보여준다.
+        can = None
+        row["now"] = "검증1 빌드 대기"
+        row["request"] = {"step": "verify1", "state": "빌드 대기", "at": None, "device": None,
+                          "why": FW_WAIT_MSG % str(job.get("sha") or "")[:6]}
     row["canStart"] = can
     return row
 
