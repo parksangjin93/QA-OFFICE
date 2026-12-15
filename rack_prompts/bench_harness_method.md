@@ -154,3 +154,29 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
 - 끝난 뒤 `bench_fwswap.py check <장비>` 로 설정 폴더가 백업 때와 같은지 본다(CRX 계열과 같다).
 - 두 장비 모두 LTE·WiFi 로 서버와 통신한다. 서버로 뭔가 보내게 만드는 TC 는 검증1 에서 하지 않는다.
 
+### 가짜 WebSocket 서버 (2026-12-15 추가, xvd302_xt 에서 확인)
+
+DMS 서버 대신 PC 의 시험용 서버(`C:\qa-bench\tools\fake_dms_ws.py`)에 장비를 붙여서, 핸드셰이크와 프레임을 서버 쪽에서 본다. 장비는 USB(adb reverse)로 붙으므로 네트워크는 필요 없다.
+
+- 스텝 세 가지가 더 있다.
+
+  ```json
+  {"do": "fake_ws", "opts": {"ver": "7.1", "ping_every": 10}},
+  {"do": "reboot"},
+  {"do": "ws_wait", "ev": "frame_rx", "match": {"op": "^pong$"}, "count": 2, "timeout": 60},
+  {"do": "ws_absent", "ev": "frame_rx", "match": {"op": "^close$"}}
+  ```
+
+  - `fake_ws`: 가짜 서버를 띄우고 NET_URL 을 `ws://127.0.0.1:18080/dms7ws` 로 바꾼다. **바로 다음 스텝은 `reboot`** 여야 적용된다. 한 TC 에 한 번만 쓴다. NET_URL 은 이 스텝으로만, 이 주소로만 바뀐다(`setting` 스텝으로는 여전히 못 넣는다).
+  - `ws_wait`: 가짜 서버 기록에 `ev` 가 같고 `match`(필드: 정규식)에 맞는 사건이 `count` 건 이상 나올 때까지 기다린다.
+  - `ws_absent`: 그런 사건이 없어야 통과다. `after`(초, 기본 3)만큼 기다린 뒤 본다.
+  - TC 가 끝나면 실행기가 가짜 서버를 내리고, 설정을 되돌리고(md5 대조), 재부팅한다. 따로 할 일은 없다.
+- `opts`: `ver`("7.1", "7.0", "none"=X-Dms 헤더 없음), `ping_every`(초), `ping_payload`(바이트), `redirect`("/경로" 만), `redirect_count`, `status`(101 대신 보낼 상태), `bad_accept`, `close_after`(초), `close_code`, `no_pong`.
+- 가짜 서버 기록: 실행 폴더의 `ws_<TC id>.jsonl`. 한 줄에 사건 하나다.
+  - `ev`: `listen`, `accept`, `handshake`(request, host, x_dms, headers…), `response`(status, x_dms, location), `frame_rx`(장비→서버: op, fin, len, payload), `frame_tx`(서버→장비: op, len, seq), `closed`, `conn_end`, `stop`
+  - `op`: `binary`, `cont`(조각의 뒤쪽), `ping`, `pong`, `close`
+  - 시각 `t` 는 PC 시계(한국 시간)다. 장비 syslog 의 시각은 UTC 라서 9시간 차이가 난다.
+- 근거 적는 법: 장비 로그는 지금처럼 `syslog.log L<줄>`, 가짜 서버 기록은 `ws_<TC id>.jsonl L<줄>` 과 그 줄의 내용을 적는다. 같은 사건이 양쪽에 다 찍히는 TC(Ping/Pong, 버전)는 양쪽을 다 인용한다. summary.txt 에 `ws_wait` 가 찾은 줄 번호가 나온다.
+- 볼 수 없는 것: 서버가 API 메시지를 보내야 하는 TC(서버 명령, FOTA), wss:// 암호화 접속, 장비가 큰 메시지를 보내야 하는 TC. 이런 TC 는 미실행으로 적는다.
+- 가짜 서버에 붙어 있는 동안 장비는 실제 서버에서 떨어진다(TC 하나에 3~4분). xvd302_vz 는 아직 해 본 적이 없다.
+- 예시 spec: `C:\qa-bench\xvd\trial_fakews.json`.
