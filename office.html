@@ -531,6 +531,20 @@ h1,h2{margin:0}
       if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) { now.appendChild(reqBtn(j, 'verify1', false, dv)); });
       else if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
       if (rq && rq.state === '요청됨') now.appendChild(reqBtn(j, rq.step, true));
+      if (j.canBuild) {
+        var bb = document.createElement('button'); bb.type = 'button'; bb.textContent = '빌드 시작 (' + j.canBuild + ')';
+        bb.style.cssText = 'display:block;margin-top:4px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
+        bb.onclick = async function () {
+          if (!confirm((j.issueKey || j.id) + ' 커밋 빌드를 시작합니다 (' + (j.branch || '') + ', ' + j.canBuild + ').\n\n' + (j.branch || '') + ' 최신 커밋에 GitLab 태그를 만들고, CI 빌드가 끝나면 fw.smartets.com 에 올립니다. 장비에는 올리지 않습니다. 30~40분쯤 걸립니다.\n\n시작할까요?')) return;
+          bb.disabled = true; bb.textContent = '확인 중…';
+          try {
+            var res = await fetch('/api/build-request', { method: 'POST', body: JSON.stringify({ job: j.id }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+            var d = await res.json(); alert(d.message || (d.ok ? '시작했습니다.' : '시작하지 못했습니다.'));
+          } catch (e) { alert('서버에 닿지 않습니다.'); }
+          poll();
+        };
+        now.appendChild(bb);
+      }
     });
   }
   async function poll() {

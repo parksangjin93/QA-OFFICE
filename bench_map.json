@@ -82,5 +82,10 @@
     "XVD302@xvd302_vz_dev": [
       "xvd302_vz"
     ]
+  },
+  "build_products": {
+    "_comment": "현황판 빌드 시작 버튼. 브랜치 -> push-fw-unattended.ps1 의 -Product. 사용자가 2026-12-15 에 준 명령 두 개.",
+    "xvd302_xt_dev": "XVD-302",
+    "xvd302_vz_dev": "XVD-302VZ"
   }
 }

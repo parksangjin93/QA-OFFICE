@@ -324,6 +324,118 @@ def _firmware_ready(job):
 FW_WAIT_MSG = "커밋 %s 빌드 이미지가 아직 없습니다. 태그 빌드가 끝나 이미지가 생기면 시작 버튼이 나옵니다."
 
 
+# ---- 빌드 시작 버튼: 태그 빌드가 없는 커밋에 대해 사용자의 "FOTA 준비" 스크립트를 그대로 돌린다.
+# 그 스크립트는 브랜치 최신 커밋에 GitLab 태그를 만들고, CI 빌드를 기다려 fw.smartets.com 에 올린다(장비에는 안 올린다).
+BUILD_SCRIPT = os.path.join(os.path.expanduser("~"), ".claude", "skills", "fota-portal", "scripts", "push-fw-unattended.ps1")
+GITLAB_PS1 = os.path.join(os.path.expanduser("~"), ".claude", "skills", "gitlab-smartets", "scripts", "gitlab.ps1")
+BUILD_DIR = os.path.join(os.path.expanduser("~"), ".qa-verify")
+RE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _build_product(job):
+    """이 작업의 브랜치를 빌드할 때 스크립트에 넘길 제품 이름(bench_map.json 의 build_products). 없으면 ''."""
+    try:
+        m = json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("build_products") or {}
+    except Exception:
+        return ""
+    return str(m.get(str(job.get("branch") or "")) or "")
+
+
+def _build_state_path(branch):
+    return os.path.join(BUILD_DIR, "build_%s.json" % re.sub(r"[^A-Za-z0-9._-]", "_", branch))
+
+
+def _pid_alive(pid):
+    try:
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return bool(ok) and code.value == 259                                # STILL_ACTIVE
+    except Exception:
+        return False
+
+
+def _build_state(branch):
+    """이 브랜치의 마지막 빌드 요청. 없으면 None. running 을 붙여 돌려준다."""
+    try:
+        st = json.loads(read_text(_build_state_path(branch)))
+    except Exception:
+        return None
+    st["running"] = st.get("exit") is None and _pid_alive(st.get("pid") or 0)
+    return st
+
+
+def _branch_head(project, branch):
+    """GitLab 에서 브랜치 최신 커밋 sha 를 읽는다(읽기만). 못 읽으면 ''."""
+    if not (RE_REF.match(project) and RE_REF.match(branch)):
+        return ""
+    cmd = (". '%s'; (Invoke-GitLabApi -Path ('/projects/' + (ConvertTo-GitLabProjectId '%s') + "
+           "'/repository/branches/%s')).commit.id" % (GITLAB_PS1, project, branch))
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60,
+                           creationflags=0x08000000)
+    except Exception:
+        return ""
+    out = (r.stdout or "").strip().split("\n")[-1].strip()
+    return out if re.match(r"^[0-9a-f]{40}$", out) else ""
+
+
+def act_build_request(body):
+    """현황판의 빌드 시작 버튼."""
+    jid = str(body.get("job") or "")
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
+        raise ValueError("작업 id 형식이 아닙니다")
+    job = json.loads(read_text(os.path.join(BASE, "queue", jid + ".json")))
+    branch, sha = str(job.get("branch") or ""), str(job.get("sha") or "")
+    product = _build_product(job)
+    if not product:
+        raise Refused("이 브랜치는 빌드 시작 대상이 아닙니다(bench_map.json 의 build_products 에 없음).")
+    if _firmware_ready(job) is not False:
+        raise Refused("이미 빌드 이미지가 있거나, 이미지 폴더를 확인하지 못했습니다.")
+    st = _build_state(branch)
+    if st and st.get("running"):
+        raise Refused("%s 빌드가 이미 돌고 있습니다(%s 시작)." % (branch, str(st.get("at") or "")[11:16]))
+    if not os.path.isfile(BUILD_SCRIPT):
+        raise Refused("빌드 스크립트가 없습니다: %s" % BUILD_SCRIPT)
+    head = _branch_head(str(job.get("project") or ""), branch)
+    if not head:
+        raise Refused("GitLab 에서 %s 의 최신 커밋을 읽지 못해 시작하지 않았습니다." % branch)
+    if head != sha:
+        raise Refused("%s 의 최신 커밋은 %s 인데 이 일감은 %s 입니다. 빌드 스크립트는 최신 커밋만 빌드하므로 "
+                      "이 일감용 이미지는 생기지 않습니다. 시작하지 않았습니다." % (branch, head[:8], sha[:8]))
+    os.makedirs(BUILD_DIR, exist_ok=True)
+    log = os.path.join(BUILD_DIR, "build_%s_%s.log" % (re.sub(r"[^A-Za-z0-9._-]", "_", branch),
+                                                       datetime.now().strftime("%Y%m%d-%H%M%S")))
+    fh = open(log, "wb")
+    proc = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", BUILD_SCRIPT,
+                             "-Branch", branch, "-Product", product],
+                            stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            creationflags=0x08000000 | 0x00000200)          # 창 없음, 서버가 내려가도 계속 돈다
+    state = {"branch": branch, "product": product, "sha": sha, "job": jid, "pid": proc.pid, "at": now_iso(),
+             "log": log, "exit": None}
+    path = _build_state_path(branch)
+    write_atomic(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+
+    def wait():
+        code = proc.wait()
+        fh.close()
+        try:
+            cur = json.loads(read_text(path))
+            if cur.get("pid") == proc.pid:
+                cur.update(exit=code, endedAt=now_iso())
+                write_atomic(path, json.dumps(cur, ensure_ascii=False, indent=2) + "\n")
+        except Exception:
+            pass
+        _FW_SEEN.clear()
+    threading.Thread(target=wait, daemon=True).start()
+    return {"ok": True, "message": "%s (%s) 빌드를 시작했습니다. 보통 30~40분 걸립니다. 이미지가 생기면 검증1 시작 버튼이 나옵니다." % (
+        branch, product)}
+
+
 def act_verify_request(body):
     """현황판의 시작 버튼. 작업 파일에 요청만 적는다. 실제 시작은 랙 PC 의 verify_trigger.py 가 한다."""
     jid, step = str(body.get("job") or ""), str(body.get("step") or "")
@@ -490,8 +602,22 @@ def _job_row_request(row, job):
         # 이미지가 없으면 눌러도 무인 실행이 바로 멈춘다. 버튼 대신 기다리는 이유를 보여준다.
         can = None
         row["now"] = "검증1 빌드 대기"
-        row["request"] = {"step": "verify1", "state": "빌드 대기", "at": None, "device": None,
-                          "why": FW_WAIT_MSG % str(job.get("sha") or "")[:6]}
+        why = FW_WAIT_MSG % str(job.get("sha") or "")[:6]
+        product = _build_product(job)
+        st = _build_state(str(job.get("branch") or "")) if product else None
+        if st and st.get("sha") != job.get("sha"):
+            st = None
+        if st and st.get("running"):
+            row["now"] = "검증1 빌드 중"
+            why = "%s 에 빌드를 시작했습니다(%s). 보통 30~40분 걸립니다. 이미지가 생기면 시작 버튼이 나옵니다." % (
+                str(st.get("at") or "")[11:16], st.get("product"))
+        else:
+            if st:
+                why = "%s 에 시작한 빌드가 끝났는데(종료 코드 %s) 이미지가 아직 없습니다. 로그: %s" % (
+                    str(st.get("at") or "")[11:16], "모름" if st.get("exit") is None else st.get("exit"), st.get("log"))
+            if product:
+                row["canBuild"] = product
+        row["request"] = {"step": "verify1", "state": row["now"][4:], "at": None, "device": None, "why": why}
     row["canStart"] = can
     return row
 
@@ -1346,6 +1472,7 @@ ACTIONS = {
     "/api/verify-request": act_verify_request,
     "/api/verify-ack": act_verify_ack,
     "/api/job-remove": act_job_remove,
+    "/api/build-request": act_build_request,
 }
 
 
