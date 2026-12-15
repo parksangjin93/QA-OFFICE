@@ -233,7 +233,10 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # verify_report.py 는 이 파일 옆에 있다
 
     rows = pending(base)
-    lock = os.path.join(base, "status", "verify_trigger.lock")
+    # 잠금은 단계별로 따로 둔다. 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15).
+    # 검증1 끼리, 검증2 끼리는 여전히 한 번에 하나다.
+    locks = {"verify1": os.path.join(base, "status", "verify_trigger.lock"),
+             "verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
     if args.check:
         print("설정: " + args.config)
         print("claude: " + exe)
@@ -243,8 +246,9 @@ def main():
         print("대기 중인 요청 %d건" % len(rows))
         for at, path, job in rows:
             print("  %s  %s  %s" % (at, LABEL[job["verifyRequest"]["step"]], job.get("id")))
-        held = lock_held(lock, max(conf["timeoutMin"].values()))
-        print("실행 중인 검증: %s" % (json.dumps(held, ensure_ascii=False) if held else "없음"))
+        for st in ("verify1", "verify2"):
+            held = lock_held(locks[st], int(conf["timeoutMin"].get(st, 360)))
+            print("실행 중인 %s: %s" % (LABEL[st], json.dumps(held, ensure_ascii=False) if held else "없음"))
         print("하네스 프로세스: %s" % (busy_lines(conf.get("busyProcesses")) or "없음"))
         extra = conf.get("claudeArgs") or []
         for st in ("verify1", "verify2"):
@@ -263,21 +267,29 @@ def main():
         return 0
     if not rows:
         return 0
-    _, job_path, job = rows[0]
-    step = job["verifyRequest"]["step"]
     stamp = time.strftime("%H:%M")
-
-    held = lock_held(lock, int(conf["timeoutMin"].get(step, 360)))
-    if held:
-        update_request(job_path, waiting="다른 검증이 도는 중: %s (%s 확인)" % (held.get("job"), stamp))
-        print("다른 검증이 도는 중")
+    # 요청 순서대로 보되, 그 단계의 잠금이 비어 있는 첫 요청을 잡는다. 못 잡은 요청에는 기다리는 이유를 적는다.
+    picked, hits = None, None
+    for _, job_path, job in rows:
+        step = job["verifyRequest"]["step"]
+        held = lock_held(locks[step], int(conf["timeoutMin"].get(step, 360)))
+        if held:
+            update_request(job_path, waiting="다른 %s 이 도는 중: %s (%s 확인)" % (LABEL[step], held.get("job"), stamp))
+            print("다른 %s 이 도는 중: %s" % (LABEL[step], job.get("id")))
+            continue
+        if step == "verify1":
+            if hits is None:
+                hits = busy_lines(conf.get("busyProcesses"))
+            if hits:
+                update_request(job_path, waiting="하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
+                print("하네스가 도는 중: " + hits[0])
+                continue
+        picked = (job_path, job, step)
+        break
+    if not picked:
         return 0
-    if step == "verify1":
-        hits = busy_lines(conf.get("busyProcesses"))
-        if hits:
-            update_request(job_path, waiting="하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
-            print("하네스가 도는 중: " + hits[0])
-            return 0
+    job_path, job, step = picked
+    lock = locks[step]
     changed = pin_mismatch(base, conf)
     if changed:
         update_request(job_path, state="멈춤", endedAt=now_iso(),
