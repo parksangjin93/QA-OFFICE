@@ -253,8 +253,9 @@ def call_claude(prompt, model):
            "--no-session-persistence", "--permission-prompts", "none"]
     if model:
         cmd += ["--model", model]
+    import claude_auth
     p = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, timeout=1800, cwd=HERE,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                       env=claude_auth.env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     out = p.stdout.decode("utf-8", errors="replace")
     try:
         data = json.loads(out)

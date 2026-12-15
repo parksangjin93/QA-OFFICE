@@ -332,9 +332,10 @@ def main():
         extra = conf.get("claudeArgs") or []
         if isinstance(extra, dict):
             extra = extra.get(step) or []
+        import claude_auth
         p = subprocess.run([exe] + [str(a) for a in extra], input=prompt.encode("utf-8"),
                            capture_output=True, cwd=cwd, timeout=int(conf["timeoutMin"].get(step, 360)) * 60,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                           env=claude_auth.env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         code = p.returncode
         out = p.stdout.decode("utf-8", "replace") + ("\n[stderr]\n" + p.stderr.decode("utf-8", "replace") if p.stderr else "")
     except subprocess.TimeoutExpired as e:
