@@ -174,6 +174,8 @@ DMS 서버 대신 PC 의 시험용 서버(`C:\qa-bench\tools\fake_dms_ws.py`)에
 - `opts`: `ver`("7.1", "7.0", "none"=X-Dms 헤더 없음), `ping_every`(초), `ping_payload`(바이트), `redirect`("/경로" 만), `redirect_count`, `status`(101 대신 보낼 상태), `bad_accept`, `close_after`(초), `close_code`, `no_pong`.
 - 가짜 서버 기록: 실행 폴더의 `ws_<TC id>.jsonl`. 한 줄에 사건 하나다.
   - `ev`: `listen`, `accept`, `handshake`(request, host, x_dms, headers…), `response`(status, x_dms, location), `frame_rx`(장비→서버: op, fin, len, payload), `frame_tx`(서버→장비: op, len, seq), `closed`, `conn_end`, `stop`
+  - `close_after` 로 서버가 Close 를 보내면, 장비의 Close 응답을 5초까지 받아 `frame_rx`(op=close, `after_close`=true, code)로 적고 끊는다. 응답이 없으면 `close_reply_timeout` 이 찍힌다. 장비가 Close 로 응답했는지는 `{"do": "ws_wait", "ev": "frame_rx", "match": {"op": "^close$"}}` 로 본다.
+  - `reboot` 뒤의 `wait`·`absent` 는 새 부팅의 줄만 본다(`#### 로그 파일 바뀜` 표시 뒤). 재부팅 직전에 찍힌 앞 부팅의 줄은 보지 않는다. `acc_cycle` 뒤는 종료 줄도 봐야 해서 ACC 를 끊은 시점부터 본다.
   - `op`: `binary`, `cont`(조각의 뒤쪽), `ping`, `pong`, `close`
   - 시각 `t` 는 PC 시계(한국 시간)다. 장비 syslog 의 시각은 UTC 라서 9시간 차이가 난다.
 - 근거 적는 법: 장비 로그는 지금처럼 `syslog.log L<줄>`, 가짜 서버 기록은 `ws_<TC id>.jsonl L<줄>` 과 그 줄의 내용을 적는다. 같은 사건이 양쪽에 다 찍히는 TC(Ping/Pong, 버전)는 양쪽을 다 인용한다. summary.txt 에 `ws_wait` 가 찾은 줄 번호가 나온다.
