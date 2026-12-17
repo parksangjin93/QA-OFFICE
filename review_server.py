@@ -189,6 +189,10 @@ def minutes_since(iso):
 def load_status():
     """status\\company.json, rack.json 을 합친다. 파일이 없으면 그 PC는 '연결 안 됨'이다."""
     out = {"ok": True, "now": now_iso(), "pcs": {}, "agents": {}}
+    try:
+        _sweep_kick()
+    except Exception:
+        pass
     for pc in ("company", "rack"):
         info = {"present": False, "heartbeatAt": None, "ageMinutes": None, "stale": True, "error": None}
         try:
@@ -1107,34 +1111,90 @@ _JIRA = {"at": 0.0, "busy": False, "res": {}}
 _ISSUE = {"at": 0.0, "busy": False, "res": {}, "keys": ()}
 
 
+def _query_issue_status(keys):
+    """일감 번호 -> {status, done}. Jira 검색(읽기)만 한다. 실패하면 예외를 낸다."""
+    import base64
+    import urllib.request
+    cfg = json.loads(read_text(JIRA_CONFIG))
+    base = str(cfg["baseUrl"]).rstrip("/")
+    if not base.startswith("https://"):
+        raise ValueError("https 아님")
+    auth = base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode("utf-8")).decode("ascii")
+    res = {}
+    for i in range(0, len(keys), 50):
+        body = json.dumps({"jql": "key in (%s)" % ", ".join(keys[i:i + 50]), "fields": ["status"],
+                           "maxResults": 100}).encode("utf-8")
+        req = urllib.request.Request(base + "/rest/api/3/search/jql", data=body, headers={
+            "Authorization": "Basic " + auth, "Accept": "application/json", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        for it in data.get("issues") or []:
+            st = (it.get("fields") or {}).get("status") or {}
+            res[str(it.get("key"))] = {"status": str(st.get("name") or "")[:30],
+                                       "done": (st.get("statusCategory") or {}).get("key") == "done"}
+    return res
+
+
 def _fetch_issue_status(keys):
     """현황판 일감의 Jira 상태를 읽는다(검색 = 읽기). 실패하면 이전 값을 그대로 둔다."""
-    import base64
     import time
-    import urllib.request
     try:
-        cfg = json.loads(read_text(JIRA_CONFIG))
-        base = str(cfg["baseUrl"]).rstrip("/")
-        if not base.startswith("https://"):
-            raise ValueError("https 아님")
-        auth = base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode("utf-8")).decode("ascii")
-        res = {}
-        for i in range(0, len(keys), 50):
-            body = json.dumps({"jql": "key in (%s)" % ", ".join(keys[i:i + 50]), "fields": ["status"],
-                               "maxResults": 100}).encode("utf-8")
-            req = urllib.request.Request(base + "/rest/api/3/search/jql", data=body, headers={
-                "Authorization": "Basic " + auth, "Accept": "application/json", "Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            for it in data.get("issues") or []:
-                st = (it.get("fields") or {}).get("status") or {}
-                res[str(it.get("key"))] = {"status": str(st.get("name") or "")[:30],
-                                           "done": (st.get("statusCategory") or {}).get("key") == "done"}
-        _ISSUE["res"] = res
+        _ISSUE["res"] = _query_issue_status(keys)
     except Exception:
         pass
     _ISSUE["at"] = time.time()
     _ISSUE["busy"] = False
+
+
+_SWEEP = {"at": 0.0, "busy": False, "skipped": {}}
+
+
+def _sweep_posted_drafts():
+    """내가 댓글을 달았고 Jira 에서 완료된 일감의 초안을 보관함으로 옮긴다. 지우지 않는다.
+    조건 셋을 다 본다: 초안이 승인 또는 게시 완료 / Jira 상태가 완료 / 초안을 만든 뒤에 내가 단 댓글이 있음.
+    하나라도 아니면 그대로 둔다. Jira 에는 읽기만 한다."""
+    import time
+    try:
+        cands = []
+        for d in list_drafts():
+            meta = d.get("meta") or {}
+            key = str(meta.get("issueKey") or "")
+            if meta.get("state") in ("승인", "게시 완료") and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key):
+                cands.append((d["dir"], key, meta.get("state")))
+        if not cands:
+            return
+        status = _query_issue_status(sorted(set(k for _, k, _ in cands)))
+        for name, key, state in cands:
+            js = status.get(key) or {}
+            if not js.get("done"):
+                continue
+            try:
+                if state == "승인":
+                    _fetch_posted(name, "createdAt")
+                act_archive({"dir": name})
+                audit("auto-archive", name, "Jira 완료(%s)" % js.get("status"))
+                _SWEEP["skipped"].pop(name, None)
+            except Refused as e:
+                if _SWEEP["skipped"].get(name) != str(e):  # 같은 이유는 한 번만 적는다
+                    _SWEEP["skipped"][name] = str(e)
+                    audit("auto-archive-skip", name, str(e)[:200])
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        _SWEEP["at"] = time.time()
+        _SWEEP["busy"] = False
+
+
+def _sweep_kick():
+    """10분에 한 번, 뒤에서 초안 자동 보관을 돌린다."""
+    import threading
+    import time
+    if _SWEEP["busy"] or time.time() - _SWEEP["at"] < 600:
+        return
+    _SWEEP["busy"] = True
+    threading.Thread(target=_sweep_posted_drafts, daemon=True).start()
 
 
 def _issue_status(keys):
@@ -1494,8 +1554,13 @@ def compare_post_final(post, final):
 
 
 def act_fetch_posted(body):
+    return _fetch_posted(body.get("dir"), "approvedAt")
+
+
+def _fetch_posted(name, since_field):
+    """since_field 시각 뒤에 내가 단 댓글을 읽어 온다. 버튼은 승인 시각, 자동 보관은 초안을 만든 시각을 쓴다
+    (댓글을 먼저 올리고 승인을 나중에 누른 경우가 있어서)."""
     import datetime as _dt
-    name = body.get("dir")
     p = draft_path(name)
     meta = read_meta(p)
     if meta.get("state") not in ("승인", "게시 완료"):
@@ -1504,17 +1569,17 @@ def act_fetch_posted(body):
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key):
         raise Refused("meta.json 의 일감 번호가 올바르지 않습니다: %s" % key)
     try:
-        since = _dt.datetime.fromisoformat(str(meta.get("approvedAt")))
+        since = _dt.datetime.fromisoformat(str(meta.get(since_field)))
     except ValueError:
-        raise Refused("승인 시각을 읽지 못했습니다.")
+        raise Refused("기준 시각(%s)을 읽지 못했습니다." % since_field)
     try:
         mine = jira_my_comments(key)
     except Exception as e:
         raise Refused("Jira 에서 댓글을 읽지 못했습니다: %s: %s" % (type(e).__name__, e))
     after = [c for c in mine if c["created"] and c["created"] >= since]
     if not after:
-        raise Refused("%s 에 승인 시각(%s) 이후에 내가 단 댓글이 없습니다. Jira 에 올린 뒤 다시 누르세요. (내 댓글 전체 %d개)"
-                      % (key, meta.get("approvedAt"), len(mine)))
+        raise Refused("%s 에 %s(%s) 이후에 내가 단 댓글이 없습니다. Jira 에 올린 뒤 다시 누르세요. (내 댓글 전체 %d개)"
+                      % (key, "승인 시각" if since_field == "approvedAt" else "초안을 만든 시각", meta.get(since_field), len(mine)))
     c = after[0]
     post = read_text(os.path.join(p, "post.md"), "")
     diff = compare_post_final(post, c["text"])
