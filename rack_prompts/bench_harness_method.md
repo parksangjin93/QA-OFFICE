@@ -106,7 +106,7 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
 
 랙의 xvd302-harness 와는 다른, 회사 PC 에서 만든 작은 실행기다. adb 로만 동작한다. 점검용 TC(셸·로그, 셸 재부팅, 설정 한 개 변경·원복, 전원 차단·재인가)가 두 장비에서 통과했다. 그 밖의 동작은 해 본 적이 없다.
 
-- 위치: `C:\qa-bench\xvd\xvd_run.py`. 예시 spec: `C:\qa-bench\xvd\trial_basic.json`, `trial_acc.json`.
+- 위치: `C:\qa-bench\xvd\xvd_run.py`. 예시 spec: `C:\qa-bench\xvd\trial_basic.json`, `trial_acc.json`, `trial_shellfs.json`(임시 파일·대화형 셸·push/pull).
 - 장비: xvd302_xt = adb 0013605, xvd302_vz = adb 0014441. 콘솔(UART)은 쓰지 않는다.
 - 실행:
 
@@ -126,7 +126,10 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
       {"do": "wait", "pattern": "정규식", "timeout": 120},
       {"do": "absent", "pattern": "정규식"},
       {"do": "shell", "cmd": "셸 명령", "expect": "정규식"},
-      {"do": "sleep", "seconds": 30}
+      {"do": "sleep", "seconds": 30},
+      {"do": "tmpfile", "cmd": "mktemp", "expect": "^/tmp/", "reject": "^/data/local/tmp"},
+      {"do": "ishell", "send": ["env", "umask"], "prompt_expect": "정규식", "prompt_reject": "정규식", "expect": "정규식"},
+      {"do": "push_pull", "size_mib": 32, "remote_dir": "/tmp", "max_push_s": 60, "max_pull_s": 60}
   ]}]}
   ```
 
@@ -138,8 +141,11 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
   | `wait` | 마지막 재부팅(없으면 TC 시작) 뒤의 로그에 정규식이 나올 때까지 기다린다 |
   | `absent` | 마지막 재부팅(없으면 TC 시작) 뒤 지금까지의 로그에 정규식이 없어야 한다. 관찰 시간이 필요하면 앞에 `sleep` 을 둔다 |
   | `shell` | adb 셸 명령. 출력을 남기고, `expect` 가 있으면 출력에 있어야 한다 |
+  | `tmpfile` | `mktemp`(또는 `mktemp -d`, `-p 경로`, 틀 지정)로 임시 파일을 만든다. 나온 경로가 `expect` 에 맞고 `reject` 에 안 맞아야 한다. 방금 만든 빈 파일·빈 폴더만 지우고, 지워졌는지 확인한다. 다른 명령을 붙이면 실행하지 않는다 |
+  | `ishell` | 명령 없이 `adb shell` 을 연다. 처음 뜬 프롬프트를 `prompt` 로 적고, `send` 의 명령을 한 줄씩 보낸 뒤 `exit` 한다. `prompt_expect` 는 프롬프트에, `prompt_reject` 와 `expect` 는 주고받은 전체 글에 건다. 전체 글은 events.jsonl 의 `transcript` 와 syslog.log 의 표시 줄에 남는다. top·vi 처럼 화면을 다시 그리는 명령은 쓰지 않는다 |
+  | `push_pull` | PC 에서 만든 `size_mib`(1~64) MiB 파일을 `remote_dir`(`/tmp`, `/data/local/tmp`, `/mnt/mmc0` 중 하나)로 올렸다 받아 해시를 대조한다. 걸린 시간을 `push_s`, `pull_s` 로 적는다. `max_push_s`, `max_pull_s` 를 주면 넘을 때 실패다. 올린 파일은 끝나면 지운다. 이전 버전과의 속도 비교처럼 기준값이 자료에 없는 판정은 하지 않고 측정값만 적는다 |
 
-- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle` 이 안 되면 "미실행", `wait`·`absent`·`shell` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
+- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle` 이 안 되면 "미실행", `wait`·`absent`·`shell`·`tmpfile`·`ishell`·`push_pull` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
 - 실행 폴더: `C:\qa-bench\log\<XVD302_XT|XVD302_VZ>\<시각>\`
   - `syslog.log`: 수집한 기기 syslog. **근거의 줄 번호는 이 파일의 줄 번호**다. `#### ` 로 시작하는 줄은 실행기가 넣은 표시(TC 시작·끝, reboot 보냄, 로그 파일 바뀜, 셸 명령과 출력)다.
   - `events.jsonl`: 스텝마다 한 줄(결과, 맞은 줄 번호, 셸 출력, 설정 백업·원복 md5).
