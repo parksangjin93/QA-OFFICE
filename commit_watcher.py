@@ -212,13 +212,12 @@ def main():
         for p in pipes:
             if p["id"] <= st["lastPipelineId"]:
                 continue
-            if p["status"] not in FINISHED:
-                log("[%s] 파이프라인 %s 진행 중(%s). 다음 실행에서 처리" % (t["branch"], p["id"], p["status"]))
-                break
+            # 2026-12-18: 파이프라인이 끝나길 기다리지 않는다. 리뷰·TC 는 diff 만 보고, 검증1 의 빌드는 따로 찾는다.
+            # (XVD 는 gtest 때문에 파이프라인이 20~70분 걸려 등록이 그만큼 늦었다.) pipelineStatus 는 등록 시점의 값이다.
             for job in build_jobs(gl, pid, t, p, st["lastSha"], projects):
-                log("[%s] 푸시 %s  일감 %s  커밋 %d개  관련 %s  -> %s" % (
+                log("[%s] 푸시 %s  일감 %s  커밋 %d개  관련 %s  -> %s  (파이프라인 %s)" % (
                     t["branch"], job["sha"][:8], job["issueKey"] or "없음", len(job["commits"]),
-                    ",".join(job["relatedKeys"]) or "-", job["mode"]))
+                    ",".join(job["relatedKeys"]) or "-", job["mode"], p["status"]))
                 if args.verbose:
                     log(json.dumps(job, ensure_ascii=False, indent=2))
                 if not args.dry_run:
@@ -231,7 +230,7 @@ def main():
     if not args.dry_run:
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
         write_json_atomic(state_path, state)
-    # 새 작업이 없는 실행은 로그 파일에 남기지 않는다(10분마다 한 줄씩 쌓이는 것을 막는다).
+    # 새 작업이 없는 실행은 로그 파일에 남기지 않는다(2분마다 한 줄씩 쌓이는 것을 막는다).
     (log if made else print)("작업 %d건%s" % (made, " (모의 실행, 파일 안 씀)" if args.dry_run else ""))
     return 0
 
