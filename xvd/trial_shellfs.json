@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {"id": "S01", "name": "임시 파일 만들고 지우기", "steps": [
+      {"do": "tmpfile", "cmd": "mktemp"},
+      {"do": "tmpfile", "cmd": "mktemp -d"},
+      {"do": "tmpfile", "cmd": "mktemp; rm -rf /x"}
+    ]},
+    {"id": "S02", "name": "대화형 adb shell 프롬프트와 명령", "steps": [
+      {"do": "ishell", "send": ["echo PATH=$PATH", "umask"], "expect": "^PATH=/"}
+    ]},
+    {"id": "S03", "name": "8 MiB push/pull", "steps": [
+      {"do": "push_pull", "size_mib": 8, "remote_dir": "/tmp"}
+    ]},
+    {"id": "S04", "name": "허용 밖 경로는 거절", "steps": [
+      {"do": "push_pull", "size_mib": 8, "remote_dir": "/mnt/user0"}
+    ]}
+  ]
+}

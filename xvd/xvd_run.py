@@ -14,7 +14,13 @@ spec.json
       {"do": "wait", "pattern": "정규식", "timeout": 120},  마지막 재부팅(없으면 TC 시작) 뒤 로그에 나올 때까지 기다림
       {"do": "absent", "pattern": "정규식"},              마지막 재부팅(없으면 TC 시작) 뒤 지금까지 로그에 없어야 함
       {"do": "shell", "cmd": "셸 명령", "expect": "정규식"}, 출력에 정규식이 있어야 함(expect 없으면 출력만 남김)
-      {"do": "sleep", "seconds": 30}
+      {"do": "sleep", "seconds": 30},
+      {"do": "tmpfile", "cmd": "mktemp", "expect": "^/tmp/", "reject": "^/data/local/tmp"},
+                                                         mktemp 로 임시 파일(또는 -d 폴더)을 만들고 경로를 판정한 뒤, 방금 만든 빈 것만 지움
+      {"do": "ishell", "send": ["env", "umask"], "prompt_expect": "정규식", "prompt_reject": "정규식", "expect": "정규식"},
+                                                         명령 없이 adb shell 을 열어 프롬프트를 읽고, send 를 한 줄씩 보낸 뒤 exit
+      {"do": "push_pull", "size_mib": 32, "remote_dir": "/tmp", "max_push_s": 60, "max_pull_s": 60}
+                                                         PC 에서 만든 시험 파일을 올렸다 받아 해시를 대조하고, 올린 파일을 지움
   ]}]}
 
 실행 폴더: C:\\qa-bench\\log\\<XVD302_XT|XVD302_VZ>\\<시각>\\
@@ -59,6 +65,11 @@ WS_KEY = "NET_URL"                  # 이 키는 fake_ws 스텝만, 위 주소�
 WS_SERVER = Path(__file__).resolve().parent.parent / "tools" / "fake_dms_ws.py"
 WS_OPTS = {"ver": str, "ping_every": float, "ping_payload": int, "redirect": str, "redirect_count": int, "status": int,
            "bad_accept": bool, "close_after": float, "close_code": int, "no_pong": bool}
+# 2026-12-18 사용자 허용: 임시 파일 만들고 지우기, 대화형 adb shell, 시험 파일 push/pull. 실행기가 만든 것만 지운다.
+RE_TMP_CMD = re.compile(r"^mktemp( -d)?( -p /[A-Za-z0-9_./-]+)?( [A-Za-z0-9_./-]*X{6,})?$")
+RE_TMP_PATH = re.compile(r"^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$")
+PP_DIRS = ("/tmp", "/data/local/tmp", "/mnt/mmc0")
+RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\r")
 RE_WS_REDIRECT = re.compile(rf"^(/[A-Za-z0-9_./-]*|ws://127\.0\.0\.1:{WS_PORT}/[A-Za-z0-9_./-]*)$")
 
 
@@ -453,6 +464,140 @@ class Runner:
         return ok
 
     # ---- 실행
+    def tmpfile(self, st):
+        """mktemp 로 만들고, 방금 만든 빈 파일·빈 폴더만 지운다. (ok, note, 기록)"""
+        cmd = st.get("cmd", "mktemp")
+        if not RE_TMP_CMD.match(cmd):
+            return False, "허용하지 않는 명령(mktemp [-d] [-p 경로] [틀XXXXXX] 만)", {"cmd": cmd}
+        rc, out = self.adb.sh(cmd, 30)
+        rec = {"cmd": cmd, "rc": rc, "output": out[:1000]}
+        lines = [x for x in out.split("\n") if x.strip()]
+        if rc != 0 or len(lines) != 1 or not RE_TMP_PATH.match(lines[0].strip()):
+            return False, "mktemp 가 경로 한 줄을 내지 않음", rec
+        path = lines[0].strip()
+        rec["path"] = path
+        _, rec["ls"] = self.adb.sh(f"ls -ld '{path}'", 20)
+        ok, note = True, ""
+        if st.get("expect") and not re.search(st["expect"], path):
+            ok, note = False, "경로가 기대와 다름"
+        if st.get("reject") and re.search(st["reject"], path):
+            ok, note = False, "경로가 나오면 안 되는 곳임"
+        # 비어 있을 때만 지운다(내용이 있으면 이 실행기가 만든 것이 아닐 수 있다)
+        self.adb.sh(f"if [ -d '{path}' ]; then rmdir '{path}'; elif [ -f '{path}' ] && [ ! -s '{path}' ]; then rm '{path}'; fi", 20)
+        gone = self.adb.sh(f"[ -e '{path}' ] && echo LEFT || echo GONE", 20)[1].strip()
+        rec["removed"] = gone == "GONE"
+        if gone != "GONE":
+            ok, note = False, f"만든 임시 파일을 지우지 못함: {path}"
+        return ok, note, rec
+
+    def ishell(self, st):
+        """명령 없이 adb shell 을 연다(-tt 로 터미널을 붙인다). 프롬프트를 읽고 send 를 한 줄씩 보낸 뒤 exit."""
+        quiet, limit = float(st.get("quiet", 1.5)), float(st.get("timeout", 30))
+        p = subprocess.Popen([ADB, "-s", self.adb.serial, "shell", "-tt"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        buf, last = bytearray(), [time.time()]
+
+        def pump():
+            while True:
+                d = p.stdout.read1(4096)
+                if not d:
+                    return
+                buf.extend(d)
+                last[0] = time.time()
+        threading.Thread(target=pump, daemon=True).start()
+
+        def settle(need=1):
+            end, size = time.time() + limit, len(buf)
+            while time.time() < end:
+                if len(buf) - size >= need and time.time() - last[0] >= quiet:
+                    return True
+                if p.poll() is not None:
+                    return False
+                time.sleep(0.2)
+            return False
+
+        def text(frm=0):
+            return RE_ANSI.sub("", bytes(buf[frm:]).decode("utf-8", "replace"))
+        rec, ok, note = {"send": list(st.get("send") or [])}, True, ""
+        try:
+            if not settle():
+                return False, "프롬프트가 안 나옴", {**rec, "transcript": text()[:4000]}
+            prompt = text().split("\n")[-1]
+            rec["prompt"] = prompt
+            for line in rec["send"]:
+                p.stdin.write((line + "\n").encode("utf-8"))
+                p.stdin.flush()
+                if not settle(len(line)):
+                    ok, note = False, f"명령 뒤 출력이 멈추지 않거나 셸이 끝남: {line}"
+                    break
+            p.stdin.write(b"exit\n")
+            p.stdin.flush()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                ok, note = False, "exit 뒤에도 셸이 안 끝나 강제 종료함"
+        finally:
+            if p.poll() is None:
+                p.kill()
+        full = text()
+        rec.update(transcript=full[:8000], exit_code=p.returncode)
+        if ok and st.get("prompt_expect") and not re.search(st["prompt_expect"], prompt):
+            ok, note = False, "프롬프트가 기대와 다름"
+        if ok and st.get("prompt_reject") and re.search(st["prompt_reject"], full):
+            ok, note = False, "나오면 안 되는 프롬프트 문자열이 나옴"
+        if ok and st.get("expect") and not re.search(st["expect"], full, re.M):
+            ok, note = False, "출력에 기대 문자열이 없음"
+        return ok, note, rec
+
+    def push_pull(self, st):
+        """PC 에서 만든 시험 파일을 올렸다 받아 해시를 대조한다. 올린 파일과 PC 쪽 파일은 끝나면 지운다."""
+        import os
+        size, rdir = int(st.get("size_mib", 32)), st.get("remote_dir", "/tmp")
+        if not 1 <= size <= 64 or rdir not in PP_DIRS:
+            return False, f"크기는 1~64 MiB, 경로는 {PP_DIRS} 만", {"size_mib": size, "remote_dir": rdir}
+        rec = {"size_mib": size, "remote_dir": rdir}
+        free = self.adb.sh(f"df -k {rdir} | tail -1", 20)[1].split()
+        try:
+            rec["free_kb"] = int(free[3])
+        except (IndexError, ValueError):
+            return False, "남은 공간을 읽지 못함", rec
+        if rec["free_kb"] < size * 1024 * 2:
+            return False, f"남은 공간이 모자람({rec['free_kb']} KiB)", rec
+        local, back = self.dir / "pp_local.bin", self.dir / "pp_back.bin"
+        remote = f"{rdir}/bench_pp_{time.strftime('%H%M%S')}.bin"
+        data = os.urandom(size * 1024 * 1024)
+        local.write_bytes(data)
+        want = hashlib.sha256(data).hexdigest()
+        ok, note = True, ""
+        try:
+            t = time.time()
+            rc, out = self.adb.run("push", str(local), remote, timeout=600)
+            rec.update(remote=remote, push_s=round(time.time() - t, 2), push_out=out.strip()[-300:])
+            if rc != 0 or "adb: error" in out:
+                return False, "push 실패", rec
+            t = time.time()
+            rc, out = self.adb.run("pull", remote, str(back), timeout=600)
+            rec.update(pull_s=round(time.time() - t, 2), pull_out=out.strip()[-300:])
+            if rc != 0 or "adb: error" in out or not back.exists():
+                return False, "pull 실패", rec
+            rec["hash_same"] = hashlib.sha256(back.read_bytes()).hexdigest() == want
+            if not rec["hash_same"]:
+                ok, note = False, "받은 파일의 해시가 다름"
+            for key in ("push", "pull"):
+                lim = st.get(f"max_{key}_s")
+                if ok and lim and rec[f"{key}_s"] > float(lim):
+                    ok, note = False, f"{key} 가 {lim}초를 넘음({rec[key + '_s']}초)"
+        finally:
+            if "remote" in rec:
+                self.adb.sh(f"rm -f '{remote}'", 30)
+                rec["removed"] = self.adb.sh(f"[ -e '{remote}' ] && echo LEFT || echo GONE", 20)[1].strip() == "GONE"
+                if not rec["removed"]:
+                    ok, note = False, f"올린 파일을 지우지 못함: {remote}"
+            for f in (local, back):
+                if f.exists():
+                    f.unlink()
+        return ok, note, rec
+
     def run_case(self, case):
         cid = case["id"]
         base = self.col.count()         # wait/absent 가 보는 시작 줄(마지막 재부팅이 있으면 그 뒤로 옮긴다)
@@ -509,6 +654,13 @@ class Runner:
                         note = "" if ok else "출력에 기대 문자열이 없음"
                 elif do == "sleep":
                     time.sleep(float(st["seconds"]))
+                elif do in ("tmpfile", "ishell", "push_pull"):
+                    ok, note, more = getattr(self, do)(st)
+                    rec.update(more)
+                    self.col.mark(f"TC {cid} 스텝 {no} {do}: " + json.dumps(
+                        {k: v for k, v in more.items() if k not in ("transcript", "output")}, ensure_ascii=False)[:600])
+                    for ln in str(more.get("transcript") or "").split("\n")[:200]:
+                        self.col.mark("  | " + ln)
                 elif do == "fake_ws":
                     ok, note = self.ws_start(cid, st.get("opts"))
                     changed = changed or bool(self.backed_up)
