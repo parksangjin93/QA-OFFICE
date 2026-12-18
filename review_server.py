@@ -747,6 +747,8 @@ def load_pipeline(out):
             row = _job_row_request(_job_row(job), job)
             row["_path"] = path
             row["_reviewing"] = (job.get("steps") or {}).get("review") in ("대기", "진행 중")
+            # keep: 사람이 되돌려 놓은 일감. 검증1 이 끝날 때까지는 Jira 가 완료여도 지우지 않는다.
+            row["_keep"] = bool(job.get("keep")) and (job.get("steps") or {}).get("verify1") != "완료"
             rows.append(row)
         except Exception:
             pass
@@ -763,7 +765,7 @@ def load_pipeline(out):
                  or ((r.get("verify1") or {}).get("counts") or {}).get("확인 필요"))
         bad = ((v1bad and (r.get("steps") or {}).get("verify2") != "완료") or r.get("now") == "확인 필요"
                or (r.get("request") or {}).get("state") in ("요청됨", "시작함", "멈춤")
-               or r.get("needAck"))
+               or r.get("needAck") or r.get("_keep"))
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
         # Jira 에서 완료된 일감은 현황판에서 자동으로 지운다(archive\\jobs 로 옮김). 실패·반박·확인 필요가 남았거나
         # 검증 요청·리뷰가 도는 중이면 남긴다. 그런 줄은 확인함을 누르거나 끝난 뒤 다음 갱신 때 지워진다.
@@ -777,6 +779,7 @@ def load_pipeline(out):
     for r in rows:
         r.pop("_path", None)
         r.pop("_reviewing", None)
+        r.pop("_keep", None)
     try:
         out["agents"].update(_role_agents(rows))
     except Exception:
