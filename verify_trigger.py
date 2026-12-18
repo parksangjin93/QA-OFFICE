@@ -22,7 +22,11 @@ Claude 는 사람 없이 돌 때 \\\\fs2 같은 네트워크 경로를 읽지도
       "cwd": {"verify1": "C:\\\\fw674", "verify2": "C:\\\\fw674\\\\verify2_work"},     필수. Claude 의 작업 폴더
       "by": {"verify1": "rack-A", "verify2": "rack-B"},
       "busyProcesses": ["run_all", "run_until", "pytest"],   이 글자가 명령줄에 있는 프로세스가 돌면 검증1 을 시작하지 않는다
-      "timeoutMin": {"verify1": 360, "verify2": 90}
+      "timeoutMin": {"verify1": 360, "verify2": 90},
+      "maxParallel": {"verify1": 4},                 선택. 검증1 을 동시에 몇 개까지 돌릴지(기본 1). 검증2 는 늘 한 번에 하나다
+      "groups": {"xvd302_xt": "A", "xvd302_vz": "A", "ix3000": "D"}
+                                                    선택. 장비 -> 릴레이 묶음. 같은 묶음의 장비는 ACC 릴레이를 같이 써서 동시에 돌리지 않는다.
+                                                    여기 없는 장비는 전부 한 묶음("_")으로 본다
     }
       "pin": {"verify1_prompt.md": "<sha256>", ...}    선택. 검토함 tools 의 파일이 이 값과 다르면 시작하지 않는다.
 설정 파일이 없으면 아무것도 하지 않는다.
@@ -49,7 +53,8 @@ CONFIG = os.path.join(os.path.expanduser("~"), ".qa-verify", "trigger.json")
 KST = timezone(timedelta(hours=9))
 LABEL = {"verify1": "검증1", "verify2": "검증2"}
 DEFAULTS = {"claudeArgs": ["-p"], "by": {"verify1": "rack-A", "verify2": "rack-B"},
-            "busyProcesses": ["run_all", "run_until", "pytest"], "timeoutMin": {"verify1": 360, "verify2": 90}}
+            "busyProcesses": ["run_all", "run_until", "pytest"], "timeoutMin": {"verify1": 360, "verify2": 90},
+            "maxParallel": {"verify1": 1}, "groups": {}}
 
 
 def now_iso():
@@ -113,6 +118,62 @@ def lock_held(lock, max_min):
     return None if age > max_min + 30 else cur
 
 
+def group_of(conf, device):
+    return str((conf.get("groups") or {}).get(device) or "_")
+
+
+def v1_lock_path(base, group):
+    return os.path.join(base, "status", "verify_trigger_v1_%s.lock" % "".join(c for c in group if c.isalnum() or c == "_"))
+
+
+def v1_active(base, max_min):
+    """지금 돌고 있는 검증1 들: [(묶음, 잠금 내용)]. 예전 방식의 잠금(verify_trigger.lock)은 묶음 "*" 로 돌려준다."""
+    out = []
+    old = lock_held(os.path.join(base, "status", "verify_trigger.lock"), max_min)
+    if old:
+        out.append(("*", old))
+    for p in glob.glob(os.path.join(base, "status", "verify_trigger_v1_*.lock")):
+        cur = lock_held(p, max_min)
+        if cur:
+            out.append((os.path.basename(p)[len("verify_trigger_v1_"):-len(".lock")], cur))
+    return out
+
+
+def take_lock(lock, data, max_min):
+    """잠금 파일을 새로 만든다. 이미 있으면(다른 실행이 방금 잡았으면) False. 너무 오래된 잠금은 지우고 잡는다."""
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    if os.path.exists(lock) and not lock_held(lock, max_min):
+        try:
+            os.remove(lock)
+        except OSError:
+            return False
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except OSError:
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return True
+
+
+def busy_for(conf, hits, device, others_running):
+    """하네스 프로세스 가운데 이 장비의 검증1 을 막는 것. 명령줄의 장비 이름으로 가린다.
+    같은 묶음 장비의 것은 막는다. 다른 묶음 장비의 것은 상관없다. 장비 이름이 없는 것은, 다른 검증1 이 돌고 있으면
+    그쪽 것으로 보고 넘어가고, 아무 검증1 도 안 돌면 사람이 돌리는 것으로 보고 막는다."""
+    groups = conf.get("groups") or {}
+    mine = group_of(conf, device)
+    out = []
+    for cmd in hits:
+        low = cmd.lower()
+        named = [d for d in groups if d.lower() in low]
+        if named:
+            if any(groups[d] == mine for d in named):
+                out.append(cmd)
+        elif not others_running:
+            out.append(cmd)
+    return out
+
+
 def find_exe(pattern):
     """claudeExe 를 실제 파일로 바꾼다. * 가 있으면 맞는 파일 중 가장 최근에 만들어진 것."""
     pattern = os.path.expandvars(str(pattern or ""))
@@ -129,12 +190,15 @@ def copy_file(src, dst):
         raise OSError("복사한 크기가 다름: " + os.path.basename(src))
 
 
-def make_local(base, cwd, job, step):
-    """<cwd>\\qa_base 에 이번 작업에 필요한 것만 복사한다. 돌려주는 값은 그 폴더."""
+def make_local(base, cwd, job, step, name="qa_base"):
+    """<cwd>\\<name> 에 이번 작업에 필요한 것만 복사한다. 돌려주는 값은 그 폴더.
+    검증1 은 장비마다 폴더를 따로 쓴다(qa_base_<장비>). 동시에 도는 다른 검증1 의 폴더를 지우지 않게."""
     import verify_report
-    local = os.path.join(cwd, "qa_base")
+    if not name.startswith("qa_base"):
+        raise ValueError("작업 폴더 이름이 qa_base 로 시작하지 않음: " + name)
+    local = os.path.join(cwd, name)
     if os.path.isdir(local):
-        shutil.rmtree(local)          # 이름이 qa_base 인 우리 폴더만 지운다
+        shutil.rmtree(local)          # 이름이 qa_base 로 시작하는 우리 폴더만 지운다
     jid = job["id"]
     copy_file(os.path.join(base, "queue", jid + ".json"), os.path.join(local, "queue", jid + ".json"))
     for folder in ("tools", os.path.join("work", jid)):
@@ -233,10 +297,11 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # verify_report.py 는 이 파일 옆에 있다
 
     rows = pending(base)
-    # 잠금은 단계별로 따로 둔다. 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15).
-    # 검증1 끼리, 검증2 끼리는 여전히 한 번에 하나다.
-    locks = {"verify1": os.path.join(base, "status", "verify_trigger.lock"),
-             "verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
+    # 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15). 검증2 끼리는 한 번에 하나다.
+    # 검증1 은 릴레이 묶음마다 잠금을 따로 둔다(2026-12-18). 묶음이 다른 장비끼리는 maxParallel 개까지 같이 돈다.
+    locks = {"verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
+    max_v1 = max(1, int((conf.get("maxParallel") or {}).get("verify1") or 1))
+    t_v1 = int(conf["timeoutMin"].get("verify1", 360))
     if args.check:
         print("설정: " + args.config)
         print("claude: " + exe)
@@ -246,9 +311,13 @@ def main():
         print("대기 중인 요청 %d건" % len(rows))
         for at, path, job in rows:
             print("  %s  %s  %s" % (at, LABEL[job["verifyRequest"]["step"]], job.get("id")))
-        for st in ("verify1", "verify2"):
-            held = lock_held(locks[st], int(conf["timeoutMin"].get(st, 360)))
-            print("실행 중인 %s: %s" % (LABEL[st], json.dumps(held, ensure_ascii=False) if held else "없음"))
+        act = v1_active(base, t_v1)
+        print("실행 중인 검증1 (%d / 동시 %d 까지): %s" % (len(act), max_v1, "없음" if not act else ""))
+        for g, cur in act:
+            print("  묶음 %s: %s" % (g, json.dumps(cur, ensure_ascii=False)))
+        print("장비 묶음: %s" % (json.dumps(conf.get("groups") or {}, ensure_ascii=False) or "없음"))
+        held = lock_held(locks["verify2"], int(conf["timeoutMin"].get("verify2", 90)))
+        print("실행 중인 검증2: %s" % (json.dumps(held, ensure_ascii=False) if held else "없음"))
         print("하네스 프로세스: %s" % (busy_lines(conf.get("busyProcesses")) or "없음"))
         extra = conf.get("claudeArgs") or []
         for st in ("verify1", "verify2"):
@@ -269,27 +338,41 @@ def main():
         return 0
     stamp = time.strftime("%H:%M")
     # 요청 순서대로 보되, 그 단계의 잠금이 비어 있는 첫 요청을 잡는다. 못 잡은 요청에는 기다리는 이유를 적는다.
-    picked, hits = None, None
+    picked, hits, active = None, None, v1_active(base, t_v1)
     for _, job_path, job in rows:
         step = job["verifyRequest"]["step"]
-        held = lock_held(locks[step], int(conf["timeoutMin"].get(step, 360)))
-        if held:
-            update_request(job_path, waiting="다른 %s 이 도는 중: %s (%s 확인)" % (LABEL[step], held.get("job"), stamp))
-            print("다른 %s 이 도는 중: %s" % (LABEL[step], job.get("id")))
-            continue
-        if step == "verify1":
+        if step == "verify2":
+            held = lock_held(locks[step], int(conf["timeoutMin"].get(step, 360)))
+            if held:
+                update_request(job_path, waiting="다른 %s 이 도는 중: %s (%s 확인)" % (LABEL[step], held.get("job"), stamp))
+                print("다른 %s 이 도는 중: %s" % (LABEL[step], job.get("id")))
+                continue
+            lock = locks[step]
+        else:
+            dev = str(job["verifyRequest"].get("device") or "")
+            grp = group_of(conf, dev)
+            same = [cur for g, cur in active if g in ("*", grp)]
+            if same:
+                update_request(job_path, waiting="릴레이를 같이 쓰는 장비로 다른 검증1 이 도는 중: %s (%s 확인)" % (same[0].get("job"), stamp))
+                print("같은 묶음(%s)의 검증1 이 도는 중: %s" % (grp, job.get("id")))
+                continue
+            if len(active) >= max_v1:
+                update_request(job_path, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(active), max_v1, stamp))
+                print("검증1 동시 실행 한도: " + str(job.get("id")))
+                continue
             if hits is None:
                 hits = busy_lines(conf.get("busyProcesses"))
-            if hits:
-                update_request(job_path, waiting="하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
-                print("하네스가 도는 중: " + hits[0])
+            mine = busy_for(conf, hits, dev, bool(active))
+            if mine:
+                update_request(job_path, waiting="이 장비(또는 같은 묶음)로 하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
+                print("하네스가 도는 중: " + mine[0])
                 continue
+            lock = v1_lock_path(base, grp)
         picked = (job_path, job, step)
         break
     if not picked:
         return 0
     job_path, job, step = picked
-    lock = locks[step]
     changed = pin_mismatch(base, conf)
     if changed:
         update_request(job_path, state="멈춤", endedAt=now_iso(),
@@ -302,10 +385,22 @@ def main():
         update_request(job_path, state="멈춤", why="랙 PC 설정에 %s 작업 폴더(cwd)가 없음: %s" % (LABEL[step], cwd), endedAt=now_iso())
         return 1
 
-    os.makedirs(os.path.dirname(lock), exist_ok=True)
-    write_json_atomic(lock, {"job": job["id"], "step": step, "host": socket.gethostname(), "pid": os.getpid(), "at": now_iso()})
+    device = str((job.get("verifyRequest") or {}).get("device") or "")
+    if not take_lock(lock, {"job": job["id"], "step": step, "device": device, "host": socket.gethostname(), "pid": os.getpid(),
+                            "at": now_iso()}, int(conf["timeoutMin"].get(step, 360))):
+        print("다른 실행이 방금 잠금을 잡음: " + os.path.basename(lock))
+        return 0
+    if step == "verify1" and len(v1_active(base, t_v1)) > max_v1:
+        # 예약 작업이 겹쳐 돌면 둘이 같이 한도 아래로 보고 잡을 수 있다. 잡은 뒤 다시 세어 넘으면 놓는다.
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+        print("동시 실행 한도를 넘어 잠금을 놓음: " + job["id"])
+        return 0
     try:
-        local = make_local(base, cwd, job, step)
+        folder = "qa_base_" + "".join(c for c in device if c.isalnum() or c == "_") if step == "verify1" and device else "qa_base"
+        local = make_local(base, cwd, job, step, folder)
         # Claude 가 실제로 읽고 실행하는 것은 로컬 복사본이다. 복사한 뒤의 파일로 한 번 더 확인한다.
         changed = pin_mismatch(local, conf)
         if changed:
@@ -327,11 +422,15 @@ def main():
             pass
         update_request(job_path, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
         return 1
-    device = str((job.get("verifyRequest") or {}).get("device") or "")
     prompt += "\n\n===== 이번 실행 =====\n대상 작업: %s\n실행자 이름(by): %s\n검토함 폴더: %s\n" % (job["id"], by, local)
     if device:
         prompt += ("대상 장비: %s (bench 의 duts.yaml 이름. 검증1 은 이 장비 하나로만 한다. 다른 장비는 건드리지 않는다. "
                    "결과의 fw 에는 이 장비에서 읽은 버전을, summary 첫머리에 장비 이름을 적는다)\n" % device)
+    if step == "verify1":
+        mates = sorted(d for d, g in (conf.get("groups") or {}).items() if g == group_of(conf, device) and d != device)
+        prompt += ("릴레이를 같이 쓰는 장비: %s\n"
+                   "동시에 다른 장비의 검증1 이 돌 수 있다. 다른 장비용으로 도는 하네스·FW 도구 프로세스, 그 로그 폴더와 spec 파일, "
+                   "다른 qa_base_* 폴더는 건드리지 않는다. 프로세스는 이번 실행에서 직접 띄운 것만 끝낸다.\n" % (", ".join(mates) or "없음"))
     started = update_request(job_path, state="시작함", startedAt=now_iso(), host=socket.gethostname(), waiting="")
     started.setdefault("steps", {})[step] = "진행 중"
     started[step] = {"by": by, "startedAt": now_iso()}
