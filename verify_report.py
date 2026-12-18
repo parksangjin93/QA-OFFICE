@@ -179,6 +179,21 @@ def check(step, res, numbers, job, camera=()):
             errs.append("%s: %s 인데 evidence(로그 근거)가 없습니다" % (no, oc))
         if oc in NEED_NOTE and not str(c.get("note") or "").strip():
             errs.append("%s: %s 인데 note(이유)가 없습니다" % (no, oc))
+    if step == "verify2":
+        # points: 초안 뼈대 요약표에 들어가는 TC 별 요점(2026-12-18). tc.md 의 모든 TC 에 하나씩.
+        pts = res.get("points")
+        if not isinstance(pts, dict):
+            errs.append("points(TC 별 요점, {\"TC-01\": \"...\"})가 없습니다. tc.md 의 모든 TC 에 하나씩 적습니다")
+        else:
+            lack = [n for n in numbers if not str(pts.get(n) or "").strip()]
+            if lack:
+                errs.append("points 가 빠진 TC %d개: %s%s" % (len(lack), ", ".join(lack[:8]), " 외" if len(lack) > 8 else ""))
+            extra = [k for k in pts if k not in numbers]
+            if extra:
+                errs.append("points 에 tc.md 에 없는 번호: %s" % ", ".join(str(k) for k in extra[:8]))
+            long_ = [n for n in numbers if len(str(pts.get(n) or "")) > 300]
+            if long_:
+                errs.append("points 가 너무 깁니다(300자 넘음): %s" % ", ".join(long_[:8]))
     if step == "verify1":
         missing = [n for n in numbers if n not in seen and n not in camera]
         if missing:

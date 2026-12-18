@@ -131,7 +131,11 @@ def build(job, tcs, v1, v2):
     for no in order:
         a, b = c1.get(no) or {}, c2.get(no) or {}
         g = where.get(no, "직접")
-        if g == "확인됨":
+        pt = one_line((v2.get("points") or {}).get(no))
+        if pt:
+            # 검증2 가 TC 마다 쓴 요점(2026-12-18 부터). 없으면 아래처럼 기존 기록에서 옮긴다.
+            first = pt
+        elif g == "확인됨":
             # 통과한 TC 는 메모 첫 문장이 로그 경로뿐인 경우가 많다. 무엇을 확인했는지(기대 결과)를 보여준다.
             first = "확인한 것: " + one_line(tcs.get(no, {}).get(COLS["log"]))
         else:
@@ -141,7 +145,7 @@ def build(job, tcs, v1, v2):
                 src = a.get("note") or a.get("evidence") or ""
             sents = [x for x in split_sentences(src) if not re.match(r"^[A-Za-z]:\\\S*\.?$", x)]
             first = (sents or [""])[0]
-        if len(first) > 110:
+        if len(first) > 110 and not pt:
             first = first[:110].rstrip() + "…"
         result = "(장비 확인)" if g == "확인됨" else ""
         L.append("| %s | %s | %s | %s | %s | %s | %s |" % (
