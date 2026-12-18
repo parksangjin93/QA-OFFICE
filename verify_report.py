@@ -214,7 +214,8 @@ XVD_ARTIFACTS = r"\\fs2\PROJECT_ds1\202503_XVD-302\400_FW\30_Release\gitlab_arti
 
 
 def _xvd_firmware(job):
-    sha6 = str(job.get("sha") or "")[:6]
+    # fwSha: 이 커밋의 태그 빌드가 없을 때 현황판이 골라 적는, 같은 브랜치의 뒤 빌드 커밋(이 커밋을 포함한다)
+    sha6 = str(job.get("fwSha") or job.get("sha") or "")[:6]
     if len(sha6) < 6:
         return []
     out = []
@@ -328,7 +329,8 @@ def cmd_list(base):
         except OSError:
             nums, cam = [], {}
         rows.append({"job": job.get("id"), "issueKey": job.get("issueKey"), "products": job.get("products"),
-                     "branch": job.get("branch"), "sha": str(job.get("sha"))[:8], "todo": todo,
+                     "branch": job.get("branch"), "sha": str(job.get("sha"))[:8],
+                     "fwSha": str(job.get("fwSha"))[:8] if job.get("fwSha") else None, "todo": todo,
                      "state": st.get(todo), "tc": os.path.join(work, "tc.md"),
                      "review": os.path.join(work, "review.md"),
                      "scope": [n for n in nums if n not in cam], "direct": [{"no": n, "why": cam[n]} for n in nums if n in cam],

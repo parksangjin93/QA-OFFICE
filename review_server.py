@@ -325,6 +325,57 @@ def _firmware_ready(job):
     return ready
 
 
+_FW_ALT = {}
+RE_XVD_DIR = re.compile(r"^(\d{8}_\d{6})_(VZ_)?([0-9a-f]{6})_\d{6}_p\d+$")
+
+
+def _xvd_alt_find(job, key):
+    """뒤에서 돈다. 이 커밋을 포함하는 같은 브랜치의 가장 최근 태그 빌드를 찾아 _FW_ALT 에 적는다. GitLab 은 읽기만."""
+    found = None
+    try:
+        import verify_report
+        project, branch, sha = str(job.get("project") or ""), str(job.get("branch") or ""), str(job.get("sha") or "")
+        if not (RE_REF.match(project) and RE_REF.match(branch) and re.match(r"^[0-9a-f]{40}$", sha)):
+            return
+        vz, seen, cands = "vz" in branch.lower(), set(), []
+        for d in sorted(os.listdir(verify_report.XVD_ARTIFACTS), reverse=True):      # 이름이 시각으로 시작한다 = 최근 것부터
+            m = RE_XVD_DIR.match(d)
+            if not m or bool(m.group(2)) != vz or m.group(3) == sha[:6] or m.group(3) in seen:
+                continue
+            seen.add(m.group(3))
+            cands.append((m.group(3), m.group(1)))
+        for sha6, built in cands[:5]:
+            # 1) 이 커밋과 후보의 공통 조상이 이 커밋 = 후보가 이 커밋을 포함한다  2) 후보와 브랜치의 공통 조상이 후보 = 후보가 그 브랜치에 있다
+            cmd = (". '%s'; $i = ConvertTo-GitLabProjectId '%s'; "
+                   "$a = (Invoke-GitLabApi -Path ('/projects/' + $i + '/repository/merge_base?refs[]=%s&refs[]=%s')).id; "
+                   "$b = (Invoke-GitLabApi -Path ('/projects/' + $i + '/repository/merge_base?refs[]=%s&refs[]=%s')).id; "
+                   "\"$a $b\"" % (GITLAB_PS1, project, sha, sha6, sha6, branch))
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60,
+                               creationflags=0x08000000)
+            parts = ((r.stdout or "").strip().split("\n") or [""])[-1].split()
+            if len(parts) == 2 and parts[0] == sha and re.match(r"^[0-9a-f]{40}$", parts[1]) and parts[1].startswith(sha6):
+                found = {"sha": parts[1], "sha6": sha6, "built": built}
+                break
+    except Exception:
+        found = None
+    finally:
+        _FW_ALT[key] = {"at": time.time(), "res": found, "busy": False}
+
+
+def _xvd_alt_build(job):
+    """이 커밋의 빌드가 없는 XVD-302 일감에 대신 쓸 뒤 빌드. {"sha", "sha6", "built"} 또는 None(없거나 아직 확인 중).
+    10분마다 뒤에서 다시 찾고, 지금 가진 값을 바로 돌려준다."""
+    if not any(str(x).startswith("XVD-302") for x in job.get("products") or []):
+        return None
+    key = "%s|%s" % (job.get("id"), job.get("sha"))
+    c = _FW_ALT.get(key) or {"at": 0, "res": None, "busy": False}
+    if not c["busy"] and time.time() - c["at"] > 600:
+        c = dict(c, busy=True)
+        _FW_ALT[key] = c
+        threading.Thread(target=_xvd_alt_find, args=(job, key), daemon=True).start()
+    return c["res"]
+
+
 _DEV_SEEN = {"at": 0, "adb": None, "coterm": None}
 ADB_EXE = r"C:\adb\adb.exe"
 V2_NONE_MSG = "검증1 에서 판정된 TC 가 없습니다(전부 미실행). 검증2 가 다시 볼 것이 없습니다. 검증1 을 다시 돌려야 합니다."
@@ -516,16 +567,24 @@ def act_verify_request(body):
         raise Refused("지금은 %s 을 시작할 수 없는 상태입니다." % REQ_LABEL[step])
     if step == "verify1" and _verify1_scope(jid) == 0:
         raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
+    alt_note = ""
     if step == "verify1" and _firmware_ready(job) is False:
-        raise Refused(FW_WAIT_MSG % str(job.get("sha") or "")[:6])
+        alt = None if job.get("fwSha") else _xvd_alt_build(job)
+        if not alt:
+            raise Refused(FW_WAIT_MSG % str(job.get("sha") or "")[:6])
+        job["fwSha"] = alt["sha"]
+        job["fwNote"] = "커밋 %s 의 빌드가 없어 같은 브랜치의 뒤 빌드 %s 로 검증(%s 에 고름)" % (
+            str(job.get("sha"))[:8], alt["sha"][:8], now_iso())
+        _FW_SEEN.pop("%s|%s" % (job.get("id"), job.get("sha")), None)
+        alt_note = " 펌웨어는 뒤 빌드 %s 를 씁니다." % alt["sha6"]
     if step == "verify1" and _device_blocked(device):
         raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (device, _device_blocked(device)))
     if step == "verify2" and _verify2_empty(job):
         raise Refused(V2_NONE_MSG)
     job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
-    return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다." % (
-        REQ_LABEL[step], device or "장비 지정 없음")}
+    return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다.%s" % (
+        REQ_LABEL[step], device or "장비 지정 없음", alt_note)}
 
 
 def _archive_job(src, job, reason):
@@ -653,7 +712,12 @@ def _job_row_request(row, job):
     row["devices"] = _verify_devices(job)
     if not row["devices"]:
         can = None
-    if can == "verify1" and _firmware_ready(job) is False:
+    if job.get("fwSha"):
+        row["fwAlt"] = {"sha6": str(job["fwSha"])[:6], "chosen": True}
+    elif can == "verify1" and _firmware_ready(job) is False and _xvd_alt_build(job):
+        # 이 커밋의 빌드는 없지만, 이 커밋을 포함하는 같은 브랜치의 뒤 빌드가 있다. 그 빌드로 시작할 수 있다.
+        row["fwAlt"] = dict(_xvd_alt_build(job), chosen=False)
+    if can == "verify1" and _firmware_ready(job) is False and (job.get("fwSha") or not row.get("fwAlt")):
         # 이미지가 없으면 눌러도 무인 실행이 바로 멈춘다. 버튼 대신 기다리는 이유를 보여준다.
         can = None
         row["now"] = "검증1 빌드 대기"
