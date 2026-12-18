@@ -13,6 +13,8 @@ import functools
 import hashlib
 import http.server
 import ipaddress
+import msvcrt
+import tempfile
 import json
 import re
 import shutil
@@ -158,10 +160,47 @@ def cmd_check(name):
     return not diff
 
 
+class TransferLock:
+    """FW 전송은 한 번에 한 장비만 한다(HTTP 포트와 stage 폴더가 하나라서). 다른 장비의 전송이 끝날 때까지 기다린다.
+    2026-12-18 검증1 을 여러 장비로 동시에 돌리게 되면서 넣었다. OS 파일 잠금이라 프로세스가 죽으면 저절로 풀린다."""
+    PATH = Path(tempfile.gettempdir()) / "qa_bench_fw_transfer.lock"
+
+    def __init__(self):
+        self.fh = None
+
+    def take(self, who, wait_min=90):
+        self.fh = open(self.PATH, "a+")
+        end, told = time.time() + wait_min * 60, False
+        while True:
+            try:
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.time() > end:
+                    raise SystemExit(f"다른 장비의 FW 전송이 {wait_min}분 넘게 안 끝남 -> 설치 안 함 (장비는 그대로)")
+                if not told:
+                    say(f"다른 장비의 FW 전송이 끝나기를 기다림 ({who})")
+                    told = True
+                time.sleep(5)
+
+    def free(self):
+        if self.fh:
+            try:
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            self.fh.close()
+            self.fh = None
+
+
 def cmd_install(name, img_path):
     src = Path(img_path)
     if not src.name.upper().startswith(PREFIX[name]):
         raise SystemExit(f"제품이 다른 이미지: {name} <- {src.name}")
+    xfer = TransferLock()
+    xfer.take(name)
     STAGE.mkdir(exist_ok=True)
     for old in STAGE.glob("*.img"):
         old.unlink()
@@ -202,6 +241,10 @@ def cmd_install(name, img_path):
             raise SystemExit("md5 불일치 또는 받기 실패 -> 설치 안 함 (장비는 그대로)")
         mark = f"; touch {SD}/program/remove_fw" if name in REMOVE_MARK else ""
         con.sh(f"mv {SD}/{TMP} {SD}/program/{img}{mark}; sync", 60)
+        srv.shutdown()                  # 장비가 다 받았다. 포트와 stage 를 다음 장비에 넘긴다
+        srv.server_close()
+        srv = None
+        xfer.free()
         if name in PRE_REBOOT:
             say("재부팅 전 명령:", PRE_REBOOT[name], con.sh(PRE_REBOOT[name] + "; echo rc=$?", 30))
         say("reboot 보냄")
@@ -255,6 +298,7 @@ def cmd_install(name, img_path):
         con.close()
         if srv:
             srv.shutdown()
+        xfer.free()
 
 
 # ---------------------------------------------------------------- XVD-302 (adb 방식)
