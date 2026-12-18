@@ -13,6 +13,7 @@ tc.md, verify1.json, verify2.json 에 이미 적힌 내용만 옮겨 적는다. 
 import argparse
 import glob
 import os
+import re
 import sys
 
 import verify_report as vr
@@ -119,6 +120,35 @@ def build(job, tcs, v1, v2):
     L.append("- 검증2: %s (%s). 장비는 건드리지 않고 로그로만 검토" % (str(j2.get("at") or "")[:16], v2.get("by", "")))
     L.append("- TC %d건: 장비에서 확인 %d · 다시 볼 것 %d · 미실행 %d · 직접 시험 %d" % (
         len(order), len(groups["확인됨"]), len(groups["문제"]), len(groups["미실행"]), len(groups["직접"])))
+    L.append("")
+    # 한눈에 보기: TC 마다 한 줄. 요점 칸은 검증 메모의 첫 문장을 그대로 옮긴다(새 판단을 만들지 않는다).
+    L.append("## 한눈에 보기")
+    L.append("")
+    L.append("| 번호 | 구분 | 분류 | 검증1 | 검증2 | 요점 | 직접 시험 결과 |")
+    L.append("|---|---|---|---|---|---|---|")
+    label = {"확인됨": "장비 확인", "문제": "다시 볼 것", "미실행": "검증1 못 돌림", "직접": "직접 시험"}
+    where = dict((no, g) for g, nos in groups.items() for no in nos)
+    for no in order:
+        a, b = c1.get(no) or {}, c2.get(no) or {}
+        g = where.get(no, "직접")
+        if g == "확인됨":
+            # 통과한 TC 는 메모 첫 문장이 로그 경로뿐인 경우가 많다. 무엇을 확인했는지(기대 결과)를 보여준다.
+            first = "확인한 것: " + one_line(tcs.get(no, {}).get(COLS["log"]))
+        else:
+            if b.get("outcome") in ("반박", "근거 부족") and b.get("note"):
+                src = b["note"]
+            else:
+                src = a.get("note") or a.get("evidence") or ""
+            sents = [x for x in split_sentences(src) if not re.match(r"^[A-Za-z]:\\\S*\.?$", x)]
+            first = (sents or [""])[0]
+        if len(first) > 110:
+            first = first[:110].rstrip() + "…"
+        result = "(장비 확인)" if g == "확인됨" else ""
+        L.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            no, cell(tcs.get(no, {}).get(COLS["kind"])), label[g], cell(a.get("outcome") or "-"),
+            cell(b.get("outcome") or "-"), cell(first), result))
+    L.append("")
+    L.append("TC 별 근거와 메모는 아래에 있습니다.")
     L.append("")
     L.append("## 결론")
     L.append("")
