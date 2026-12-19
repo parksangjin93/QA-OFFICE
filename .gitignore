@@ -3,3 +3,4 @@ __pycache__/
 *.tmp
 review_runner.off
 mobile/status.json
+dashboard/kpi_cache.json

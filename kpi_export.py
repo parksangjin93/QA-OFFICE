@@ -1,0 +1,176 @@
+# -*- coding: utf-8 -*-
+"""FW 결함 대시보드의 KPI 탭용 데이터 파일(dashboard\\kpi.json)을 만든다.
+
+이 스크립트는 대시보드에 직접 올리지 않는다. 올릴 파일만 만든다(commit_tcs.json 과 같은 방식).
+Jira 에는 읽기만 한다(검색, 상태 이력). 아무것도 쓰지 않는다.
+
+    python kpi_export.py            dashboard\\kpi.json 을 다시 만들고 요약을 출력
+
+넣는 것
+  lead     내가 담당자로 받은 때부터 다른 사람에게 넘길 때까지 걸린 시간(일감별, 월별 중앙값).
+           Jira 상태 이력의 담당자 변경으로 센다. 넘긴 사람이 나인 구간만 센다.
+  regress  회귀 시트(C:\\qa-bench\\regress\\*_regress.xlsx)에 넣은 완료 일감 TC 목록.
+유출 결함 쪽 숫자(판정 불가 비율 등)는 대시보드 페이지가 QA_ESCAPE 에서 직접 계산한다.
+"""
+import base64
+import glob
+import json
+import os
+import statistics
+import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "dashboard", "kpi.json")
+CACHE = os.path.join(HERE, "dashboard", "kpi_cache.json")
+JIRA_CONFIG = os.path.join(os.path.expanduser("~"), ".claude", "skills", "tc-review", "config.local.json")
+REGRESS_DIR = r"C:\qa-bench\regress"
+PROJECTS = ("IX", "CRX3212", "TRX", "XVM", "XVD302")
+SINCE = "2026-01-01"
+KST = timezone(timedelta(hours=9))
+
+
+def load_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+class Jira:
+    def __init__(self):
+        cfg = load_json(JIRA_CONFIG)
+        self.base = str(cfg["baseUrl"]).rstrip("/")
+        if not self.base.startswith("https://"):
+            raise SystemExit("Jira 주소가 https 가 아님")
+        self.me = cfg["myAccountId"]
+        self.h = {"Authorization": "Basic " + base64.b64encode(("%s:%s" % (cfg["email"], cfg["apiToken"])).encode()).decode(),
+                  "Accept": "application/json", "Content-Type": "application/json"}
+
+    def call(self, path, body=None):          # body 가 있어도 검색(읽기)뿐이다
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body else None, headers=self.h)
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+
+    def search(self, jql, fields):
+        out, tok = [], None
+        while True:
+            b = {"jql": jql, "fields": fields, "maxResults": 100}
+            if tok:
+                b["nextPageToken"] = tok
+            d = self.call("/rest/api/3/search/jql", b)
+            out += d.get("issues", [])
+            tok = d.get("nextPageToken")
+            if not tok:
+                return out
+
+    def changelog(self, key):
+        out, start = [], 0
+        while True:
+            d = self.call("/rest/api/3/issue/%s/changelog?maxResults=100&startAt=%d" % (key, start))
+            out += d.get("values", [])
+            start += len(d.get("values", []))
+            if d.get("isLast", True) or not d.get("values"):
+                return out
+
+
+def t(s):
+    return datetime.strptime(s[:19] + s[-5:], "%Y-%m-%dT%H:%M:%S%z")
+
+
+def my_spans(log, me):
+    """담당자가 나였던 구간들: [{from, to, status, byMe}]. to 가 없으면 아직 내 손에 있다."""
+    spans, cur, status = [], None, ""
+    for v in sorted(log, key=lambda v: v["created"]):
+        for it in v["items"]:
+            if it["field"] == "status":
+                status = it.get("toString") or ""
+        for it in v["items"]:
+            if it["field"] != "assignee":
+                continue
+            if it.get("to") == me and cur is None:
+                cur = {"from": v["created"], "status": status}
+            elif it.get("from") == me and cur is not None:
+                cur.update(to=v["created"], byMe=v["author"].get("accountId") == me)
+                spans.append(cur)
+                cur = None
+    if cur:
+        spans.append(cur)
+    return spans
+
+
+def lead(j):
+    cache = load_json(CACHE, {})
+    jql = "project in (%s) AND assignee WAS currentUser() AND updated >= \"%s\"" % (", ".join(PROJECTS), SINCE)
+    issues = j.search(jql, ["updated", "issuetype", "summary"])
+    rows = []
+    for n, it in enumerate(issues, 1):
+        key, upd = it["key"], it["fields"]["updated"]
+        c = cache.get(key)
+        if not c or c["updated"] != upd:
+            c = {"updated": upd, "type": it["fields"]["issuetype"]["name"], "spans": my_spans(j.changelog(key), j.me)}
+            cache[key] = c
+            if n % 50 == 0:
+                print("  상태 이력 %d/%d" % (n, len(issues)), flush=True)
+                write_json(CACHE, cache)
+        for i, s in enumerate(c["spans"]):
+            if s.get("to") and s.get("byMe") and s["from"][:10] >= SINCE:
+                rows.append({"key": key, "type": c["type"], "from": s["from"][:16], "to": s["to"][:16], "nth": i + 1,
+                             "status": s.get("status", ""), "h": round((t(s["to"]) - t(s["from"])).total_seconds() / 3600, 1)})
+    write_json(CACHE, cache)
+    return rows
+
+
+def regress():
+    import openpyxl
+    out = []
+    for path in sorted(glob.glob(os.path.join(REGRESS_DIR, "*_regress.xlsx"))):
+        man = load_json(path[:-5] + ".manifest.json", {}) or {}
+        ws = openpyxl.load_workbook(path, read_only=True, data_only=True)["SPEC"]
+        it = ws.iter_rows(values_only=True)
+        head = [str(c or "") for c in next(it)]
+        cases = {}
+        for r in it:
+            row = dict(zip(head, ["" if c is None else str(c) for c in r]))
+            if not row.get("TC_ID"):
+                continue
+            c = cases.setdefault(row["TC_ID"], {"id": row["TC_ID"], "product": row.get("PRODUCT", ""), "name": row.get("TC_NAME", ""),
+                                                "purpose": row.get("TEST_PURPOSE", ""), "issue": "", "note": "", "steps": []})
+            for tag in row.get("TAG", "").split(","):
+                if "-" in tag and tag.split("-")[-1].isdigit():
+                    c["issue"] = tag.strip()
+            if row.get("비고") and row["비고"] not in c["note"]:
+                c["note"] = (c["note"] + " " + row["비고"]).strip()
+            c["steps"].append({"no": row.get("STEP", ""), "type": row.get("TYPE", ""), "method": row.get("TEST_METHOD", ""),
+                               "value": row.get("VALUE", ""), "timeout": row.get("TIMEOUT", "")})
+        out.append({"file": os.path.basename(path), "builtAt": man.get("builtAt"), "sha256": (man.get("sha256") or "")[:12],
+                    "cases": list(cases.values())})
+    return out
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    rows = lead(Jira())
+    data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress()}
+    write_json(OUT, data)
+    hs = [r["h"] for r in rows]
+    print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간" % (len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0))
+    print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
+    print(OUT, os.path.getsize(OUT), "bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
