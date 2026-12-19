@@ -453,6 +453,46 @@ h1,h2{margin:0}
       add('p', ln); i++;
     }
   }
+  // 회귀 후보 승인: 후보마다 체크하고 "회귀에 넣기". 체크를 빼고 누르면 그 TC 의 승인이 풀린다.
+  async function regressPanel(body, id, key) {
+    var d;
+    try { d = await (await fetch('/api/regress?id=' + encodeURIComponent(id), { cache: 'no-store' })).json(); } catch (e) { return; }
+    if (!d || !d.ok) return;
+    var cands = d.items.filter(function (x) { return x.state === '후보'; });
+    var any = cands.some(function (x) { return x.approved; });
+    var box = document.createElement('div');
+    box.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0;background:var(--sunk)';
+    var h = document.createElement('div'); h.style.fontWeight = '600';
+    h.textContent = any ? '회귀에 넣은 TC (' + String(d.approvedAt || '').slice(0, 16).replace('T', ' ') + ')' : '회귀에 넣을 TC 고르기';
+    box.appendChild(h);
+    cands.forEach(function (x) {
+      var lab = document.createElement('label'); lab.style.cssText = 'display:block;margin:4px 0;cursor:pointer';
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = x.no; cb.checked = any ? x.approved : true; cb.style.marginRight = '6px';
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(x.no + ' ' + (x.name || '') + (x.flags.length ? '  [' + x.flags.join(', ') + ']' : '')));
+      box.appendChild(lab);
+    });
+    if (!cands.length) { var n = document.createElement('div'); n.textContent = '후보가 없습니다.'; box.appendChild(n); }
+    var note = document.createElement('div'); note.style.cssText = 'font-size:12px;opacity:.75;margin:6px 0';
+    note.textContent = 'CRX 계열은 회귀 시트(CRX_regress.xlsx)에 들어가고 검토함 rack_export 로 올라갑니다. XVD-302 는 회사 PC 용 XVD_regress.json 에 들어가고 랙으로는 가지 않습니다. 장비에서 돌리지는 않습니다.';
+    box.appendChild(note);
+    if (cands.length) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = '고른 TC 를 회귀에 넣기';
+      b.style.cssText = 'border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:3px 12px;font:inherit;font-weight:600;cursor:pointer';
+      b.onclick = async function () {
+        var picked = Array.prototype.slice.call(box.querySelectorAll('input:checked')).map(function (c) { return c.value; });
+        if (!confirm(key + ': ' + (picked.length ? picked.join(', ') + ' 를 회귀에 넣습니다.' : '이 일감의 회귀 승인을 전부 해제합니다.') + '\n회귀 시트를 다시 만듭니다. 계속할까요?')) return;
+        b.disabled = true;
+        try {
+          var res = await fetch('/api/regress-approve', { method: 'POST', body: JSON.stringify({ job: id, cases: picked }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+          var r = await res.json(); alert(r.message || '처리하지 못했습니다.');
+        } catch (e) { alert('서버에 닿지 않습니다.'); }
+        openSkeleton(id, key, 'regress'); poll();
+      };
+      box.appendChild(b);
+    }
+    body.insertBefore(box, body.firstChild);
+  }
   function closeSkeleton() { $('skel').classList.remove('open'); }
   async function openSkeleton(id, key, kind) {
     var url = (kind === 'regress' ? '/regress?id=' : '/skeleton?id=') + encodeURIComponent(id), body = $('skelBody');
@@ -464,6 +504,7 @@ h1,h2{margin:0}
       var res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) { var d = await res.json().catch(function () { return {}; }); body.textContent = d.message || '뼈대를 읽지 못했습니다.'; return; }
       renderSkeleton(body, await res.text());
+      if (kind === 'regress') await regressPanel(body, id, key);
       body.scrollTop = 0;
     } catch (e) { body.textContent = '서버에 닿지 않습니다.'; }
   }
@@ -513,7 +554,7 @@ h1,h2{margin:0}
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
       if (j.regress) {
-        var rg = document.createElement('a'); rg.textContent = '회귀 후보 ' + (j.regress['후보'] || 0); rg.href = '/regress?id=' + encodeURIComponent(j.id);
+        var rg = document.createElement('a'); rg.textContent = j.regress.approved ? '회귀 반영 ' + j.regress.approved + ' / 후보 ' + (j.regress['후보'] || 0) : '회귀 후보 ' + (j.regress['후보'] || 0); rg.href = '/regress?id=' + encodeURIComponent(j.id);
         rg.onclick = (function (id, key) { return function (ev) { ev.preventDefault(); openSkeleton(id, key, 'regress'); }; })(j.id, j.issueKey || j.id);
         rg.title = '검증을 통과한 TC 가운데 회귀 시험으로 쓸 수 있는 후보입니다. 아직 회귀 시트에는 들어가지 않았습니다.';
         rg.style.cssText = 'margin-left:8px;font-weight:400'; now.appendChild(rg);

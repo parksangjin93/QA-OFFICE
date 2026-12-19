@@ -587,6 +587,74 @@ def act_verify_request(body):
         REQ_LABEL[step], device or "장비 지정 없음", alt_note)}
 
 
+# ---- 회귀 후보 승인: 고른 후보를 C:\\qa-bench\\regress\\store 에 적고 회귀 시트를 다시 만든다.
+REGRESS_DIR = r"C:\qa-bench\regress"
+REGRESS_PY = r"C:\qa-bench\.venv\Scripts\python.exe"
+
+
+def _regress_load(jid):
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid) or not os.path.isfile(os.path.join(BASE, "queue", jid + ".json")):
+        raise Refused("그런 작업이 없습니다.")
+    path = os.path.join(BASE, "work", jid, "regress_candidates.json")
+    try:
+        return path, json.loads(read_text(path))
+    except Exception:
+        raise Refused("아직 회귀 후보가 없습니다.")
+
+
+def regress_view(jid):
+    _, d = _regress_load(jid)
+    return {"ok": True, "counts": d.get("counts"), "approvedAt": d.get("approvedAt"),
+            "items": [{"no": x["no"], "name": x.get("name"), "state": x.get("state"), "why": x.get("why"), "flags": x.get("flags") or [],
+                       "harness": x.get("harness"), "judging": x.get("judging"), "approved": bool(x.get("approved"))} for x in d.get("items") or []]}
+
+
+def act_regress_approve(body):
+    """현황판의 '회귀에 넣기'. 고른 후보만 승인 상태로 두고(나머지는 승인 해제) 회귀 시트를 다시 만든다."""
+    jid = str(body.get("job") or "")
+    path, d = _regress_load(jid)
+    want = set(str(x) for x in body.get("cases") or [])
+    job_path = os.path.join(BASE, "queue", jid + ".json")
+    job = json.loads(read_text(job_path))
+    picked = []
+    for x in d.get("items") or []:
+        x["approved"] = x.get("state") == "후보" and x["no"] in want
+        if x["approved"]:
+            picked.append(x)
+    unknown = want - set(x["no"] for x in picked)
+    if unknown:
+        raise Refused("후보가 아닌 TC 는 넣을 수 없습니다: %s" % ", ".join(sorted(unknown)))
+    if not os.path.isdir(REGRESS_DIR):
+        raise Refused("회귀 폴더가 없습니다: %s" % REGRESS_DIR)
+    store = os.path.join(REGRESS_DIR, "store", jid + ".json")
+    at = now_iso()
+    if picked:
+        os.makedirs(os.path.dirname(store), exist_ok=True)
+        write_atomic(store, json.dumps({
+            "issueKey": job.get("issueKey"), "jobId": jid, "sha": job.get("sha"), "branch": job.get("branch"),
+            "device": (job.get("verify1") or {}).get("device"), "harness": picked[0].get("harness"), "approvedAt": at,
+            "cases": [{"no": x["no"], "name": x.get("name"), "purpose": x.get("purpose"), "flags": x.get("flags") or [],
+                       "steps": x.get("steps") or []} for x in picked]}, ensure_ascii=False, indent=2) + "\n")
+    elif os.path.isfile(store):
+        os.remove(store)
+    d["approvedAt"] = at if picked else None
+    write_atomic(path, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+    job = json.loads(read_text(job_path))
+    job["regress"] = dict(job.get("regress") or {}, approved=len(picked), approvedAt=at if picked else None)
+    write_atomic(job_path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    audit("regress-approve", jid, ", ".join(x["no"] for x in picked) or "(전부 해제)")
+    try:
+        r = subprocess.run([REGRESS_PY, "-X", "utf8", os.path.join(REGRESS_DIR, "make_regress.py"), "--publish"], cwd=REGRESS_DIR,
+                           capture_output=True, timeout=180, creationflags=0x08000000)
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        built = r.returncode == 0
+    except Exception as e:
+        out, built = "%s: %s" % (type(e).__name__, e), False
+    head = "%d건을 회귀에 넣었습니다." % len(picked) if picked else "이 일감의 승인을 전부 해제했습니다."
+    return {"ok": True, "built": built, "message": head + ("\n\n" if out else "") + out[-900:] +
+            ("" if built else "\n\n회귀 시트를 다시 만들지 못했습니다. 승인 기록은 남아 있어 다음에 만들 때 들어갑니다.")}
+
+
 def _archive_job(src, job, reason):
     """작업 파일을 검토함 archive\\jobs\\ 로 옮긴다. work\\ 와 초안은 그대로 둔다."""
     dst_dir = os.path.join(BASE, "archive", "jobs")
@@ -653,7 +721,9 @@ def _job_row(job):
             "createdAt": job.get("createdAt"), "mode": job.get("mode"),
             "steps": dict((k, steps.get(k)) for k in ("review", "tc", "verify1", "verify2")),
             "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now,
-            "skeleton": bool(job.get("skeleton")), "regress": (job.get("regress") or {}).get("counts")}
+            "skeleton": bool(job.get("skeleton")),
+            "regress": dict((job.get("regress") or {}).get("counts") or {}, approved=(job.get("regress") or {}).get("approved"))
+            if (job.get("regress") or {}).get("counts") else None}
 
 
 def _ack_key(job):
@@ -1712,6 +1782,7 @@ ACTIONS = {
     "/api/verify-ack": act_verify_ack,
     "/api/job-remove": act_job_remove,
     "/api/build-request": act_build_request,
+    "/api/regress-approve": act_regress_approve,
 }
 
 
@@ -1765,6 +1836,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     return self._send(404, {"ok": False, "message": "아직 초안 뼈대가 없습니다."})
                 return self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
+            if url.path == "/api/regress":
+                try:
+                    return self._send(200, regress_view((parse_qs(url.query).get("id") or [""])[0]))
+                except Refused as e:
+                    return self._send(404, {"ok": False, "message": str(e)})
             if url.path == "/regress":
                 # 회귀 후보 보기(읽기만). 작업 id 는 queue 에 있는 이름만 받는다.
                 jid = (parse_qs(url.query).get("id") or [""])[0]

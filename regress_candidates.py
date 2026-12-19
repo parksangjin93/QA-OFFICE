@@ -47,7 +47,7 @@ def read_xvd(run_dir):
                 cur = None
             elif e.get("kind") == "step" and cur:
                 s = {"do": e.get("do"), "ok": bool(e.get("ok"))}
-                for k in ("cmd", "expect", "output", "pattern", "text", "set", "opts", "ev", "match", "timeout", "send", "prompt",
+                for k in ("cmd", "expect", "output", "pattern", "text", "set", "opts", "ev", "match", "need", "timeout", "send", "prompt",
                           "transcript", "path", "size_mib", "remote_dir"):
                     if e.get(k) not in (None, "", {}):
                         s[k] = e[k]
@@ -123,6 +123,8 @@ def read_bench(run_dir):
                     hit = [x for x in blocks if tod(a) < secs(x["t"]) <= tod(b) + 0.05]     # 스텝을 기다린 구간 안에 끝난 출력
                     if len(hit) == 1:
                         row["output"] = "\n".join(hit[0]["lines"])
+            elif s.get("type") == "SETTING":
+                row["value"] = s.get("value")
             else:
                 row.update(pattern=s.get("value"), match=s.get("match"), text=s.get("line"))
             rows.append(row)
@@ -143,17 +145,31 @@ def echo_tokens(cmd):
     return always, cond
 
 
-def check_expect(step, expect, ban):
-    """다시 쓴 기대값이 쓸 만한지. 문제면 사유 문자열, 괜찮으면 ''."""
-    if not expect or len(expect) < 3:
-        return "기대값이 비었거나 너무 짧음"
+def fit_expect(step, expect):
+    """실행기는 re.search(기대값, 출력) 을 플래그 없이 쓴다. 여러 줄 출력에서 ^ $ 가 줄 단위로 맞아야 하면 (?m) 을 붙여 돌려준다."""
+    out = step.get("output")
     try:
-        rx = re.compile(expect, re.M)
+        if out is not None and not re.search(expect, out.strip()) and re.search("(?m)" + expect, out.strip()):
+            return "(?m)" + expect
+    except re.error:
+        pass
+    return expect
+
+
+def check_expect(step, expect, ban):
+    """다시 쓴 기대값이 쓸 만한지. 문제면 사유 문자열, 괜찮으면 ''. 실행기와 같은 방식(플래그 없는 re.search)으로 본다."""
+    if not expect or len(expect.replace("(?m)", "")) < 3:
+        return "기대값이 비었거나 너무 짧음"
+    if "::" in expect or "::" in str(step.get("cmd") or ""):
+        return "명령이나 기대값에 '::' 가 있어 하네스 시트에 못 넣음"
+    try:
+        rx = re.compile(expect)
     except re.error as e:
         return "정규식 오류: %s" % e
     out = step.get("output")
     if out is None:
         return "그때의 출력 기록이 없어 검산 못 함"
+    out = out.strip()
     if rx.search(""):
         return "빈 출력에도 맞는 식"
     m = rx.search(out)
@@ -195,6 +211,7 @@ PROMPT = """너는 펌웨어 QA 의 회귀 시험(regression test) 후보를 다
 규칙
 - 명령(cmd)은 바꾸지 못한다. 바꿔야만 판정할 수 있으면 그 스텝은 expect 를 null 로 두고 why 에 이유를 적는다.
 - expect 는 그 스텝의 "출력"에 실제로 있는 글자와 맞아야 한다. 출력에 없는 것을 지어내지 않는다.
+- 실행기는 re.search(expect, 출력 전체) 를 플래그 없이 쓴다. 여러 줄 출력에서 한 줄 전체를 맞추려면 식 맨 앞에 (?m) 을 붙인다. expect 에 "::" 를 쓰지 않는다.
 - TC 의 기대 결과가 요구하는 것을 판정해야 한다. 예: 기대가 "ETH_ABSENT 1줄"이면 expect 는 ^ETH_ABSENT$ 이지 ETH_(PRESENT|ABSENT) 가 아니다.
 - "echo ..._DONE" 처럼 명령이 무조건 찍는 완료 표시는 expect 로 쓰지 않는다.
 - 버전, 커밋 해시, 날짜, 시각, PID, 걸린 시간(ms)처럼 빌드나 실행마다 바뀌는 값은 expect 에 넣지 않는다.
@@ -303,11 +320,12 @@ def build(job, cases, answer, v1):
                 if not new:
                     res["dropped"].append({"i": i, "why": "판정할 기대값 없음: " + one_line(p.get("why") or "제안 없음")})
                     continue
-                bad = check_expect(s, str(new), ban)
+                new = fit_expect(s, str(new))
+                bad = check_expect(s, new, ban)
                 if bad:
                     res["dropped"].append({"i": i, "why": "%s — 제안: %s" % (bad, new)})
                     continue
-                row.update(expect=str(new), was=old, matched=re.search(str(new), s["output"], re.M).group(0)[:120])
+                row.update(expect=new, was=old, matched=re.search(new, s["output"].strip()).group(0)[:120])
                 judging += 1
             elif do in ("wait", "CHECK", "absent", "ABSENT"):
                 pat = str(s.get("pattern") or "")
@@ -315,11 +333,13 @@ def build(job, cases, answer, v1):
                     res["dropped"].append({"i": i, "why": "버전·커밋 문자열이 든 패턴이라 뺌"})
                     continue
                 row.update(pattern=pat, timeout=s.get("timeout"))
+                if s.get("match") and do in ("CHECK", "ABSENT"):
+                    row["match"] = s["match"]
                 if do in ("wait", "CHECK"):
                     row["matched"] = str(s.get("text") or "")[:120]
                     judging += 1
             else:
-                for k in ("action", "set", "opts", "ev", "match"):
+                for k in ("action", "set", "opts", "ev", "match", "need", "value"):
                     if s.get(k) not in (None, "", {}):
                         row[k] = s[k]
                 if do in ("setting", "SETTING"):
@@ -379,7 +399,10 @@ def make(base, jid, force=False, use_claude=True):
         return False, "이미 있음"
     cases, skipped, v1 = collect(base, job, work)
     answer, meta = None, {}
-    if cases and use_claude:
+    old = vr.load_json(out) if os.path.isfile(out) else {}
+    if cases and use_claude == "saved":
+        answer, meta = old.get("answer"), old.get("claude") or {}     # Claude 를 다시 부르지 않고 저장된 답으로 검산만 다시
+    elif cases and use_claude:
         answer, meta = ask_claude(job, cases)
     items = build(job, cases, answer, v1)
     counts = {"후보": sum(1 for x in items if x["state"] == "후보"), "탈락": sum(1 for x in items if x["state"] != "후보") + len(skipped)}
@@ -388,7 +411,7 @@ def make(base, jid, force=False, use_claude=True):
                                "skipped": skipped, "claude": meta, "answer": answer})
     vr.write_text_atomic(os.path.join(work, NAME + ".md"), to_md(job, items, skipped, meta))
     job = vr.load_json(job_path)
-    job["regress"] = {"at": at, "counts": counts}
+    job["regress"] = dict(job.get("regress") or {}, at=at, counts=counts)
     vr.write_json_atomic(job_path, job)
     return True, "후보 %d · 탈락 %d" % (counts["후보"], counts["탈락"])
 
@@ -399,12 +422,13 @@ def main():
     ap.add_argument("--job", required=True)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--no-claude", action="store_true", help="스텝 기록을 읽는 데까지만(변환 없이). 전부 탈락으로 나온다")
+    ap.add_argument("--recheck", action="store_true", help="저장된 Claude 답으로 검산만 다시 한다(Claude 를 부르지 않는다)")
     a = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    ok, msg = make(a.base, a.job, a.force, not a.no_claude)
+    ok, msg = make(a.base, a.job, a.force or a.recheck, "saved" if a.recheck else not a.no_claude)
     print("%s  %s  %s" % ("만듦" if ok else "건너뜀", a.job, msg))
     return 0
 
