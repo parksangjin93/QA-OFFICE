@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>유출 결함 TC</title>
+<style>
+:root{--bg:#f6f4ee;--panel:#fff;--ink:#2b2a27;--mute:#7a7468;--line:#ded8ca;--sunk:#f1eee6;--blue:#1d4ed8;--red:#b42318;--green:#18794e;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#17181b;--panel:#202226;--ink:#e8e6e1;--mute:#9a968c;--line:#35383d;--sunk:#26292e;--blue:#8fb0ff;--red:#ff8a80;--green:#6fd3a3}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Malgun Gothic",system-ui,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 12px;max-width:900px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}select,input{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chip{border:1px solid var(--line);border-radius:999px;padding:1px 10px;background:var(--panel);font-size:13px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--sunk);white-space:nowrap}
+td.k{white-space:nowrap;font-family:var(--mono)}td.s{white-space:nowrap;font-weight:600}.mute{color:var(--mute)}
+button,a.btn{font:inherit;font-size:12.5px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:1px 9px;cursor:pointer;margin:1px 2px 1px 0;text-decoration:none;display:inline-block}
+button.go{border-color:var(--blue);color:var(--blue);font-weight:600}button:disabled{opacity:.5;cursor:default}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;padding:24px 12px;z-index:10}#ov.open{display:flex}
+#box{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(1100px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column}
+#head{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}#head strong{flex:1}
+#body{overflow:auto;padding:6px 16px 16px}#body h1{font-size:17px}#body h2{font-size:15px;border-top:1px solid var(--line);padding-top:10px;margin:16px 0 6px}
+#body table{font-size:13px;margin:6px 0}#body td,#body th{border:1px solid var(--line);overflow-wrap:anywhere}#body code{font-family:var(--mono);font-size:12.5px;background:var(--sunk);padding:0 4px;border-radius:3px}#body ul{padding-left:20px;margin:4px 0}
+</style></head><body><div class="wrap">
+<h1>유출 결함 재발 방지 TC</h1>
+<p class="sub">품질관리부·현장에서 나온 결함 가운데 TC 로 막을 수 있고, 회사 PC 에 장비가 있고, 일감이 완료된 것입니다. 초안은 Claude 가 일감과 수정 커밋만 보고 씁니다. 장비에서 스스로 판정할 수 없는 결함은 "수동"으로 나오고 사람이 볼 TC 문안만 남습니다. 장비 시험은 버튼을 눌러야 돌고, 읽기 전용 명령만 씁니다. <a href="/office">QA 사무실로</a></p>
+<div class="chips" id="chips"></div>
+<div class="bar"><select id="fProd"></select><select id="fState"></select><select id="fCause"></select><input id="fQ" placeholder="일감·내용 검색" size="24"><span class="mute" id="cnt"></span></div>
+<table><thead><tr><th>일감</th><th>제품</th><th>결함</th><th>놓친 원인</th><th>상태</th><th>동작</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<div id="ov"><div id="box"><div id="head"><strong id="ttl"></strong><button id="close">닫기</button></div><div id="body"></div></div></div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, items = [], f = { prod: '', state: '', cause: '', q: '' };
+  function inline(parent, text) {
+    String(text).split(/(\*\*[^*]+\*\*|`[^`]+`|<br>)/).forEach(function (p) {
+      if (!p) return; var el;
+      if (/^\*\*/.test(p)) { el = document.createElement('strong'); el.textContent = p.slice(2, -2); }
+      else if (/^`/.test(p)) { el = document.createElement('code'); el.textContent = p.slice(1, -1); }
+      else if (p === '<br>') el = document.createElement('br'); else el = document.createTextNode(p);
+      parent.appendChild(el);
+    });
+  }
+  function cells(l) { return l.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '\u0001').split('|').map(function (c) { return c.replace(/\u0001/g, '|').trim(); }); }
+  function md(box, text) {
+    box.textContent = ''; var L = text.split('\n'), i = 0, ul = null;
+    while (i < L.length) {
+      var l = L[i], h = /^(#{1,3}) (.*)$/.exec(l);
+      if (!l.trim()) { ul = null; i++; continue; }
+      if (h) { var e = document.createElement('h' + h[1].length); inline(e, h[2]); box.appendChild(e); ul = null; i++; continue; }
+      if (/^\|/.test(l)) {
+        var t = document.createElement('table'), hr = t.insertRow(); cells(l).forEach(function (c) { var th = document.createElement('th'); th.textContent = c; hr.appendChild(th); });
+        i += 2; while (i < L.length && /^\|/.test(L[i])) { var r = t.insertRow(); cells(L[i]).forEach(function (c) { inline(r.insertCell(), c); }); i++; }
+        box.appendChild(t); ul = null; continue;
+      }
+      var li = /^\s*- (.*)$/.exec(l);
+      if (li) { if (!ul) { ul = document.createElement('ul'); box.appendChild(ul); } var x = document.createElement('li'); inline(x, li[1]); ul.appendChild(x); i++; continue; }
+      var p = document.createElement('p'); inline(p, l); box.appendChild(p); ul = null; i++;
+    }
+  }
+  async function post(path, body, ask) {
+    if (ask && !confirm(ask)) return;
+    try { var r = await (await fetch(path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } })).json(); alert(r.message || '처리하지 못했습니다.'); }
+    catch (e) { alert('서버에 닿지 않습니다.'); }
+    load();
+  }
+  async function view(key) {
+    $('ttl').textContent = key; $('body').textContent = '불러오는 중…'; $('ov').classList.add('open');
+    try { var r = await fetch('/escape-view?key=' + encodeURIComponent(key), { cache: 'no-store' }); if (!r.ok) { $('body').textContent = '아직 초안이 없습니다.'; return; } md($('body'), await r.text()); }
+    catch (e) { $('body').textContent = '서버에 닿지 않습니다.'; }
+  }
+  function btn(label, fn, go) { var b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (go) b.className = 'go'; b.onclick = fn; return b; }
+  function render() {
+    var q = f.q.toLowerCase(), list = items.filter(function (x) {
+      return (!f.prod || x.product === f.prod) && (!f.cause || x.cause === f.cause) && (!f.state || (x.state || '초안 없음') === f.state) && (!q || (x.key + ' ' + x.summary).toLowerCase().indexOf(q) >= 0);
+    });
+    $('cnt').textContent = list.length + ' / ' + items.length + '건';
+    var tb = $('rows'); tb.textContent = '';
+    list.forEach(function (x) {
+      var r = tb.insertRow(), a = document.createElement('a'); a.href = 'https://d-teg.atlassian.net/browse/' + x.key; a.target = '_blank'; a.rel = 'noopener'; a.textContent = x.key;
+      var c0 = r.insertCell(); c0.className = 'k'; c0.appendChild(a);
+      r.insertCell().textContent = x.product;
+      var c2 = r.insertCell(); c2.textContent = x.summary || ''; if (x.name) { var n = document.createElement('div'); n.className = 'mute'; n.textContent = 'TC: ' + x.name; c2.appendChild(n); }
+      var c3 = r.insertCell(); c3.textContent = x.cause || ''; c3.className = 'mute';
+      var s = r.insertCell(); s.className = 's'; s.textContent = x.state || '—';
+      s.style.color = /통과|반영/.test(x.state) ? 'var(--green)' : /실패|오류|불가/.test(x.state) ? 'var(--red)' : '';
+      if (x.why && !/^(수동|회귀 반영|시험 통과)$/.test(x.state)) s.title = x.why;
+      var act = r.insertCell(), st = x.state || '';
+      if (st === '작성 중' || st === '시험 중') { act.textContent = '진행 중…'; act.className = 'mute'; return; }
+      if (st) act.appendChild(btn('보기', function () { view(x.key); }));
+      if (st === '초안' || st === '시험 실패' || st === '시험 통과') x.devices.forEach(function (dv) {
+        act.appendChild(btn((st === '초안' ? '장비 시험' : '다시 시험') + ' (' + dv + ')', function () {
+          post('/api/escape-trial', { key: x.key, device: dv }, x.key + ' 의 TC 초안을 ' + dv + ' 에서 한 번 돌립니다.\n\n펌웨어는 바꾸지 않고 지금 올라가 있는 버전으로 돕니다. 초안에 재부팅이 있으면 장비가 재부팅됩니다. 셸 명령은 읽기 전용만 씁니다.\n지금 장비의 펌웨어에 이 결함의 수정이 들어 있어야 통과합니다. 시작할까요?');
+        }, st === '초안'));
+      });
+      if (st === '시험 통과') act.appendChild(btn('회귀에 넣기', function () { post('/api/escape-approve', { key: x.key }, x.key + ' 의 TC 를 회귀 시트에 넣습니다. 계속할까요?'); }, true));
+      if (st === '회귀 반영') act.appendChild(btn('회귀에서 빼기', function () { post('/api/escape-approve', { key: x.key, off: true }, x.key + ' 의 TC 를 회귀 시트에서 뺍니다. 계속할까요?'); }));
+      if (st !== '회귀 반영') act.appendChild(btn(st ? '다시 쓰기' : '초안 만들기', function () {
+        post('/api/escape-draft', { key: x.key }, x.key + ' 의 TC 초안을 Claude 로 ' + (st ? '다시 ' : '') + '씁니다. 호출이 한 번 나갑니다(1~2분).' + (st ? ' 지금 초안과 시험 결과는 덮어씁니다.' : '') + ' 계속할까요?');
+      }, !st));
+    });
+    var by = {}; items.forEach(function (x) { var k = x.state || '초안 없음'; by[k] = (by[k] || 0) + 1; });
+    $('chips').textContent = ''; Object.keys(by).sort().forEach(function (k) { var c = document.createElement('span'); c.className = 'chip'; c.textContent = k + ' ' + by[k]; $('chips').appendChild(c); });
+  }
+  function fill(id, label, values, key) {
+    var s = $(id), cur = f[key]; s.textContent = ''; [''].concat(values).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v || label; s.appendChild(o); }); s.value = cur;
+    s.onchange = function () { f[key] = s.value; render(); };
+  }
+  function uniq(a) { return Array.from(new Set(a)).sort(); }
+  async function load() {
+    try { var d = await (await fetch('/api/escape', { cache: 'no-store' })).json(); items = d.items || []; } catch (e) { return; }
+    fill('fProd', '제품 전체', uniq(items.map(function (x) { return x.product; })), 'prod');
+    fill('fState', '상태 전체', uniq(items.map(function (x) { return x.state || '초안 없음'; })), 'state');
+    fill('fCause', '원인 전체', uniq(items.map(function (x) { return x.cause; })), 'cause');
+    render();
+  }
+  $('fQ').oninput = function () { f.q = this.value; render(); };
+  $('close').onclick = function () { $('ov').classList.remove('open'); };
+  $('ov').onclick = function (e) { if (e.target === $('ov')) $('ov').classList.remove('open'); };
+  load(); setInterval(function () { if (!$('ov').classList.contains('open')) load(); }, 15000);
+})();
+</script></body></html>

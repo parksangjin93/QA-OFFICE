@@ -725,6 +725,95 @@ def act_regress_run(body):
     return {"ok": True, "message": "%s 에서 회귀 TC %d개를 시작했습니다. 끝나면 현황판에 결과가 나옵니다." % (dv, info["total"])}
 
 
+# ---- 유출 결함 재발 방지 TC (escape_tc.py). 초안 작성과 장비 시험은 따로 뜬 프로세스가 하고, 여기서는 시작과 승인만 한다.
+def _escape_target(key):
+    import escape_tc
+    if not re.match(r"^[A-Z][A-Z0-9]+-\d+$", key):
+        raise Refused("일감 번호 형식이 아닙니다.")
+    t = next((x for x in escape_tc.targets(BASE) if x["key"] == key), None)
+    if not t:
+        raise Refused("대상 목록에 없는 일감입니다: %s" % key)
+    return escape_tc, t
+
+
+def _escape_spawn(args):
+    subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(HERE, "escape_tc.py"), "--base", BASE] + args, cwd=HERE,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000008)
+
+
+def act_escape_draft(body):
+    key = str(body.get("key") or "")
+    et, t = _escape_target(key)
+    if t["state"] in ("작성 중", "시험 중"):
+        raise Refused("지금 %s 입니다. 끝난 뒤에 다시 누르세요." % t["state"])
+    if t["state"] == "회귀 반영":
+        raise Refused("이미 회귀에 들어가 있습니다. 먼저 회귀에서 뺀 뒤 다시 쓰세요.")
+    st = dict(et.load_state(BASE, key), key=key, product=t["product"], summary=t["summary"], cause=t["cause"], state="작성 중", at=now_iso(), why="")
+    et.save_state(BASE, key, st)
+    _escape_spawn(["--draft", key])
+    audit("escape-draft", key)
+    return {"ok": True, "message": "%s 초안을 쓰기 시작했습니다. 1~2분 걸립니다." % key}
+
+
+def act_escape_trial(body):
+    key, dv = str(body.get("key") or ""), str(body.get("device") or "")
+    et, t = _escape_target(key)
+    if t["state"] not in ("초안", "시험 실패", "시험 통과"):
+        raise Refused("장비 시험을 할 수 있는 상태가 아닙니다: %s" % (t["state"] or "초안 없음"))
+    if dv not in t["devices"]:
+        raise Refused("장비를 골라야 합니다: %s" % ", ".join(t["devices"]))
+    st = et.load_state(BASE, key)
+    errs = et.check_draft(st.get("draft") or {}, st.get("kind"))
+    if errs:
+        raise Refused("안전 검사에 걸리는 초안이라 장비에서 돌리지 않습니다: %s" % errs[0])
+    why = _device_blocked(dv)
+    if why:
+        raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (dv, why))
+    lock, held = _v1_group_lock(dv)
+    if held:
+        raise Refused("같은 릴레이 묶음의 장비를 다른 실행이 쓰고 있습니다: %s" % held)
+    _escape_spawn(["--trial", key, "--device", dv, "--lock", lock])
+    audit("escape-trial", key, dv)
+    return {"ok": True, "message": "%s 를 %s 에서 돌리기 시작했습니다. 펌웨어는 바꾸지 않습니다." % (key, dv)}
+
+
+def act_escape_approve(body):
+    """시험 통과한 유출 결함 TC 를 회귀에 넣는다(off 면 뺀다)."""
+    key = str(body.get("key") or "")
+    et, t = _escape_target(key)
+    st = et.load_state(BASE, key)
+    store = os.path.join(REGRESS_DIR, "store", "escape_%s.json" % key)
+    if body.get("off"):
+        if os.path.isfile(store):
+            os.remove(store)
+        if st.get("state") == "회귀 반영":
+            st.update(state="시험 통과", approved=None, at=now_iso())
+            et.save_state(BASE, key, st)
+        head = "%s 를 회귀에서 뺐습니다." % key
+    else:
+        if st.get("state") != "시험 통과":
+            raise Refused("장비 시험을 통과한 TC 만 회귀에 넣습니다. 지금 상태: %s" % (st.get("state") or "초안 없음"))
+        tr, d = st.get("trial") or {}, st.get("draft") or {}
+        os.makedirs(os.path.dirname(store), exist_ok=True)
+        at = now_iso()
+        write_atomic(store, json.dumps({
+            "origin": "escape", "issueKey": key, "jobId": "escape_" + key, "sha": (st.get("fixCommits") or [""])[0], "device": tr.get("device"),
+            "harness": st.get("kind"), "fw": tr.get("fw"), "approvedAt": at,
+            "cases": [{"no": "TC-01", "name": d.get("name"), "purpose": d.get("purpose"), "flags": ["유출 결함"], "steps": tr.get("steps") or []}]},
+            ensure_ascii=False, indent=2) + "\n")
+        st.update(state="회귀 반영", approved=at, at=at)
+        et.save_state(BASE, key, st)
+        head = "%s 를 회귀에 넣었습니다." % key
+    audit("escape-approve", key, "off" if body.get("off") else "on")
+    try:
+        r = subprocess.run([REGRESS_PY, "-X", "utf8", os.path.join(REGRESS_DIR, "make_regress.py"), "--publish"], cwd=REGRESS_DIR,
+                           capture_output=True, timeout=180, creationflags=0x08000000)
+        out, built = (r.stdout or b"").decode("utf-8", "replace").strip(), r.returncode == 0
+    except Exception as e:
+        out, built = "%s: %s" % (type(e).__name__, e), False
+    return {"ok": True, "built": built, "message": head + "\n\n" + out[-900:] + ("" if built else "\n\n회귀 시트를 다시 만들지 못했습니다.")}
+
+
 def _archive_job(src, job, reason):
     """작업 파일을 검토함 archive\\jobs\\ 로 옮긴다. work\\ 와 초안은 그대로 둔다."""
     dst_dir = os.path.join(BASE, "archive", "jobs")
@@ -1858,6 +1947,9 @@ ACTIONS = {
     "/api/build-request": act_build_request,
     "/api/regress-approve": act_regress_approve,
     "/api/regress-run": act_regress_run,
+    "/api/escape-draft": act_escape_draft,
+    "/api/escape-trial": act_escape_trial,
+    "/api/escape-approve": act_escape_approve,
 }
 
 
@@ -1894,6 +1986,19 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in ("/me", "/me.html"):
                 with open(os.path.join(HERE, "me.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path in ("/escape", "/escape.html"):
+                with open(os.path.join(HERE, "escape.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path == "/api/escape":
+                import escape_tc
+                return self._send(200, {"ok": True, "now": now_iso(), "source": os.path.basename(escape_tc.rows()[1]), "items": escape_tc.targets(BASE)})
+            if url.path == "/escape-view":
+                import escape_tc
+                key = (parse_qs(url.query).get("key") or [""])[0]
+                st = escape_tc.load_state(BASE, key) if re.match(r"^[A-Z][A-Z0-9]+-\d+$", key) else {}
+                if not st:
+                    return self._send(404, {"ok": False, "message": "아직 초안이 없습니다."})
+                return self._send(200, escape_tc.to_md(st).encode("utf-8"), "text/plain; charset=utf-8")
             if url.path in ("/office", "/office.html"):
                 with open(os.path.join(HERE, "office.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
