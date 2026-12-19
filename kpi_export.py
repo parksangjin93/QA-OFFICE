@@ -164,7 +164,12 @@ def main():
         pass
     rows = lead(Jira())
     data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress()}
-    write_json(OUT, data)
+    # 숫자가 그대로면 파일을 다시 쓰지 않는다. 만든 시각만 바뀌어 매번 대시보드에 다시 올라가는 것을 막는다.
+    old = load_json(OUT, {}) or {}
+    same = dict(old, builtAt=None) == dict(data, builtAt=None)
+    if not same:
+        write_json(OUT, data)
+    print("변동 없음 (파일 그대로)" if same else "바뀜 (파일 다시 씀)")
     hs = [r["h"] for r in rows]
     print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간" % (len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0))
     print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
