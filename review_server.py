@@ -655,6 +655,76 @@ def act_regress_approve(body):
             ("" if built else "\n\n회귀 시트를 다시 만들지 못했습니다. 승인 기록은 남아 있어 다음에 만들 때 들어갑니다.")}
 
 
+# ---- XVD 회귀 실행: 승인된 XVD 회귀 TC 를 회사 PC 장비에서 돌린다(C:\\qa-bench\\regress\\run_xvd_regress.py).
+XVD_REGRESS_DEVICES = ("xvd302_xt", "xvd302_vz")
+
+
+def _v1_group_lock(device):
+    """이 장비의 릴레이 묶음 잠금 파일 경로와, 지금 그 묶음(또는 예전 방식 잠금)을 쥔 쪽의 설명('' 이면 비어 있음)."""
+    try:
+        conf = json.loads(read_text(os.path.join(os.path.expanduser("~"), ".qa-verify", "trigger.json")))
+    except Exception:
+        conf = {}
+    grp = re.sub(r"[^A-Za-z0-9_]", "", str((conf.get("groups") or {}).get(device) or "_"))
+    lock = os.path.join(BASE, "status", "verify_trigger_v1_%s.lock" % grp)
+    for p in (lock, os.path.join(BASE, "status", "verify_trigger.lock")):
+        try:
+            cur = json.loads(read_text(p))
+            return lock, "%s (%s 시작)" % (cur.get("job"), str(cur.get("at") or "")[11:16])
+        except Exception:
+            pass
+    return lock, ""
+
+
+def xvd_regress_info():
+    """장비별: 회귀 TC 수, 지금 도는지, 마지막 실행 결과. 파일이 없으면 0건."""
+    try:
+        cases = json.loads(read_text(os.path.join(REGRESS_DIR, "XVD_regress.json"))).get("cases") or []
+    except Exception:
+        cases = []
+    out = []
+    for dv in XVD_REGRESS_DEVICES:
+        mine = [c for c in cases if c.get("device") == dv]
+        try:
+            st = json.loads(read_text(os.path.join(REGRESS_DIR, "xvd_state_%s.json" % dv)))
+        except Exception:
+            st = {}
+        last = st.get("last") or {}
+        out.append({"device": dv, "total": len(mine), "fakeWs": sum(1 for c in mine if any("가짜 서버" in f for f in c.get("flags") or [])),
+                    "reboots": sum(1 for c in mine for s in c.get("steps") or [] if s.get("do") == "reboot"),
+                    "running": bool(st.get("running")) and _pid_alive(st.get("pid") or 0), "startedAt": st.get("startedAt"),
+                    "last": {"at": last.get("at"), "fw": last.get("fw"), "counts": last.get("counts"), "error": last.get("error"),
+                             "settingSame": last.get("settingSame"),
+                             "failed": [{"id": c.get("id"), "name": c.get("name"), "fail": c.get("fail")} for c in last.get("cases") or []
+                                        if c.get("outcome") != "통과"][:20]} if last else None})
+    return out
+
+
+def act_regress_run(body):
+    """현황판의 'XVD 회귀 실행'. 펌웨어는 바꾸지 않는다. 검증1 과 같은 장비 묶음 잠금을 잡고 돈다."""
+    dv = str(body.get("device") or "")
+    if dv not in XVD_REGRESS_DEVICES:
+        raise Refused("XVD 회귀는 %s 에서만 돌립니다." % ", ".join(XVD_REGRESS_DEVICES))
+    info = [x for x in xvd_regress_info() if x["device"] == dv][0]
+    if not info["total"]:
+        raise Refused("%s 에서 돌릴 회귀 TC 가 없습니다. 회귀 후보를 먼저 승인하세요." % dv)
+    if info["running"]:
+        raise Refused("%s 회귀가 이미 돌고 있습니다(%s 시작)." % (dv, str(info["startedAt"] or "")[11:16]))
+    why = _device_blocked(dv)
+    if why:
+        raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (dv, why))
+    lock, held = _v1_group_lock(dv)
+    if held:
+        raise Refused("같은 릴레이 묶음의 장비를 다른 실행이 쓰고 있습니다: %s" % held)
+    script = os.path.join(REGRESS_DIR, "run_xvd_regress.py")
+    if not os.path.isfile(script):
+        raise Refused("실행 도구가 없습니다: %s" % script)
+    p = subprocess.Popen([REGRESS_PY, "-X", "utf8", script, dv, "--lock", lock], cwd=REGRESS_DIR, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000008)
+    audit("regress-run", dv, "pid %s, TC %d" % (p.pid, info["total"]))
+    return {"ok": True, "message": "%s 에서 회귀 TC %d개를 시작했습니다. 끝나면 현황판에 결과가 나옵니다." % (dv, info["total"])}
+
+
 def _archive_job(src, job, reason):
     """작업 파일을 검토함 archive\\jobs\\ 로 옮긴다. work\\ 와 초안은 그대로 둔다."""
     dst_dir = os.path.join(BASE, "archive", "jobs")
@@ -920,6 +990,10 @@ def load_pipeline(out):
         pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
+    try:
+        out["xvdRegress"] = xvd_regress_info()
+    except Exception:
+        out["xvdRegress"] = []
     try:
         mapping = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("pipeline") or {}
     except Exception:
@@ -1783,6 +1857,7 @@ ACTIONS = {
     "/api/job-remove": act_job_remove,
     "/api/build-request": act_build_request,
     "/api/regress-approve": act_regress_approve,
+    "/api/regress-run": act_regress_run,
 }
 
 

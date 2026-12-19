@@ -111,6 +111,7 @@ h1,h2{margin:0}
   </div>
   <section class="panel" style="margin:0 0 14px">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
+    <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
   </section>
@@ -340,6 +341,7 @@ h1,h2{margin:0}
       pipe.appendChild(d);
     });
     renderJobs(data.jobs || []);
+    renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
     ['company', 'rack'].forEach(function (pc) {
@@ -512,6 +514,40 @@ h1,h2{margin:0}
   $('skel').addEventListener('click', function (e) { if (e.target === $('skel')) closeSkeleton(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSkeleton(); });
 
+  // XVD 회귀: 승인된 회귀 TC 를 회사 PC 장비에서 돌리는 버튼과 마지막 결과
+  function renderXvdRegress(list) {
+    var box = $('xvdReg'); box.textContent = '';
+    list.filter(function (x) { return x.total || x.last; }).forEach(function (x) {
+      var row = document.createElement('div'); row.style.cssText = 'margin:3px 0';
+      var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = 'XVD 회귀 · ' + x.device + ' · TC ' + x.total + '개'; row.appendChild(t);
+      var s = document.createElement('span'); s.style.marginLeft = '8px';
+      if (x.running) s.textContent = '도는 중 (' + String(x.startedAt || '').slice(11, 16) + ' 시작)';
+      else if (x.last) {
+        var c = x.last.counts || {}, bad = Object.keys(c).filter(function (k) { return k !== '통과'; }).reduce(function (n, k) { return n + c[k]; }, 0);
+        s.textContent = '마지막 ' + String(x.last.at || '').slice(5, 16).replace('T', ' ') + ' · FW ' + (x.last.fw || '?') + ' · 통과 ' + (c['통과'] || 0) + (bad ? ' · 통과 아님 ' + bad : '')
+          + (x.last.settingSame === false ? ' · 설정이 시작 전과 다름' : '') + (x.last.error ? ' · 오류: ' + x.last.error : '');
+        if (bad || x.last.error || x.last.settingSame === false) s.style.color = '#b42318';
+        if (x.last.failed && x.last.failed.length) s.title = x.last.failed.map(function (f) { return f.id + ' ' + (f.name || '') + (f.fail ? ' — 스텝 ' + f.fail.step + ': ' + (f.fail.note || '') : ''); }).join('\n');
+      } else s.textContent = '아직 돌린 적 없음';
+      row.appendChild(s);
+      if (x.total && !x.running) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = '회귀 실행';
+        b.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:1px 10px;font:inherit;font-weight:600;cursor:pointer';
+        b.onclick = async function () {
+          if (!confirm(x.device + ' 에서 회귀 TC ' + x.total + '개를 돌립니다.\n\n펌웨어는 바꾸지 않고 지금 올라가 있는 버전으로 돕니다.' + (x.reboots ? ' 재부팅이 ' + x.reboots + '번 들어 있습니다.' : '')
+            + (x.fakeWs ? ' 가짜 서버 TC ' + x.fakeWs + '개는 서버 주소 설정을 잠깐 바꿨다가 되돌립니다.' : '') + '\n도는 동안 이 장비로 검증1 과 직접 시험을 할 수 없습니다. 시작할까요?')) return;
+          b.disabled = true;
+          try {
+            var res = await fetch('/api/regress-run', { method: 'POST', body: JSON.stringify({ device: x.device }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+            var d = await res.json(); if (!d.ok) alert(d.message || '시작하지 못했습니다.');
+          } catch (e) { alert('서버에 닿지 않습니다.'); }
+          poll();
+        };
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    });
+  }
   function renderJobs(all) {
     lastJobs = all;
     var t = $('jobTable'); t.textContent = '';
