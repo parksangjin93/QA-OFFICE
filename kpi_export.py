@@ -26,6 +26,8 @@ OUT = os.path.join(HERE, "dashboard", "kpi.json")
 CACHE = os.path.join(HERE, "dashboard", "kpi_cache.json")
 JIRA_CONFIG = os.path.join(os.path.expanduser("~"), ".claude", "skills", "tc-review", "config.local.json")
 REGRESS_DIR = r"C:\qa-bench\regress"
+# 랙 PC 가 실행 결과를 올리는 곳(랙 세션의 mkresult.py). 환경변수는 시험용.
+RACK_RESULTS = os.environ.get("QA_RACK_RESULTS") or r"\\fs2\TEAM_ds1\FW팀\박상진\검토함\rack_export\regress\results"
 PROJECTS = ("IX", "CRX3212", "TRX", "XVM", "XVD302")
 SINCE = "2026-01-01"
 KST = timezone(timedelta(hours=9))
@@ -176,6 +178,34 @@ def regress():
     return out
 
 
+def rack():
+    """랙 실행 결과(<장비>_<시각>.json)를 모은다. 폴더가 없거나 비어 있으면 빈 값."""
+    runs, cases = [], {}
+    for path in sorted(glob.glob(os.path.join(RACK_RESULTS, "*.json"))):
+        if os.path.basename(path) == "moved.json":
+            continue
+        d = load_json(path)
+        if not isinstance(d, dict) or not isinstance(d.get("cases"), list):
+            continue
+        counts = {}
+        for c in d["cases"]:
+            counts[c.get("outcome")] = counts.get(c.get("outcome"), 0) + 1
+        if not counts.get("passed") and not counts.get("failed"):
+            continue                              # 전부 건너뛴 실행은 세지 않는다
+        runs.append({"at": d.get("at"), "dut": d.get("dut"), "product": d.get("product"), "fw": d.get("fw"), "spec": d.get("spec"), "counts": counts})
+        for c in d["cases"]:
+            cid = str(c.get("id") or "")
+            if not cid.startswith("J") or c.get("outcome") not in ("passed", "failed"):
+                continue                          # 회귀 시트에서 온 TC 만 TC 별로 본다
+            x = cases.setdefault(cid, {"runs": 0, "passed": 0})
+            x["runs"] += 1
+            x["passed"] += c.get("outcome") == "passed"
+            x["last"] = {"at": d.get("at"), "dut": d.get("dut"), "fw": d.get("fw"), "outcome": c.get("outcome"), "reason": str(c.get("reason") or "")[:200]}
+    runs.sort(key=lambda r: str(r.get("at") or ""))
+    moved = load_json(os.path.join(RACK_RESULTS, "moved.json"), {}) or {}
+    return {"runs": runs, "cases": cases, "moved": moved if isinstance(moved, dict) else {}}
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -185,7 +215,7 @@ def main():
         if not year.startswith("_"):
             HOLIDAYS.update(str(x) for x in days)
     rows = lead(Jira())
-    data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(),
+    data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(), "rack": rack(),
             "work": {"start": WORK_START, "end": WORK_END, "holidays": len(HOLIDAYS)}}
     # 숫자가 그대로면 파일을 다시 쓰지 않는다. 만든 시각만 바뀌어 매번 대시보드에 다시 올라가는 것을 막는다.
     old = load_json(OUT, {}) or {}
@@ -197,6 +227,7 @@ def main():
     print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간 (근무 시간 기준 %.1f시간)" % (
         len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0, statistics.median(ws) if ws else 0))
     print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
+    print("랙 실행 결과 %d건" % len(data["rack"]["runs"]))
     print(OUT, os.path.getsize(OUT), "bytes")
     return 0
 
