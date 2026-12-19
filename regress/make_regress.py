@@ -22,7 +22,7 @@ import openpyxl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEC_V2 = os.path.join(os.path.dirname(HERE), "spec", "spec_v2.xlsx")
-EXPORT = r"\\fs2\TEAM_ds1\FW팀\박상진\검토함\rack_export\regress"
+EXPORT = os.environ.get("QA_REGRESS_EXPORT") or r"\\fs2\TEAM_ds1\FW팀\박상진\검토함\rack_export\regress"   # 환경변수는 시험용
 HEADERS = ["출처", "TC_ID", "PRODUCT", "TC_NAME", "TEST_PURPOSE", "STEP", "TEST_METHOD", "TYPE", "VALUE",
            "FAIL", "TIMEOUT", "TIMEOUT_FROM", "MATCH", "ORDERED", "SCOPE", "TAG", "CAPTURE", "BLOCKED_BY", "비고"]
 RE_SOUND = re.compile(r"SOUND|SPEAKER|VOLUME|BEEP|BUZZ", re.I)
@@ -97,7 +97,121 @@ CASES += case(I705, 9, "CRX,TRX", "USB_ADB_수동_설치_훅_없음", P705 % "�
    "스텝 2 는 원래 명령 그대로. 주의: 수동 설치 이력이 있는 랙 장비는 실패할 수 있다(FW 결함이 아니라 장비 상태)")
 
 
-def check(rows):
+# ---- 승인된 자동 후보 (store\*.json). 현황판에서 "회귀에 넣기"를 누르면 검토함 서버가 여기에 적는다.
+#      기대값은 검증1 때의 실제 출력으로 검산된 것이다(qa-review\regress_candidates.py).
+STORE = os.path.join(HERE, "store")
+RACK_PRODUCT = {"crx3212": "CRX", "trx3208": "TRX", "vmc8pro": "VMC", "xvm508": "XVM"}     # 랙 하네스가 도는 제품만
+XVD_OUT = os.path.join(HERE, "XVD_regress.json")
+
+
+def tc_id(issue, no):
+    return "J%s_%02d" % (re.sub(r"\D", "", issue.split("-")[-1]), int(re.sub(r"\D", "", str(no)) or 0))
+
+
+def safe_name(text):
+    return re.sub(r"_+", "_", re.sub(r"[^0-9A-Za-z가-힣]+", "_", str(text or ""))).strip("_")[:60] or "이름_없음"
+
+
+def load_store():
+    out = []
+    if os.path.isdir(STORE):
+        for name in sorted(os.listdir(STORE)):
+            if name.endswith(".json"):
+                with open(os.path.join(STORE, name), encoding="utf-8") as f:
+                    out.append(json.load(f))
+    return out
+
+
+def store_rows(taken):
+    """승인된 하네스 후보를 시트 행으로. (행들, 건너뛴 것 설명들)"""
+    rows, skipped = [], []
+    for st in load_store():
+        if st.get("harness") != "bench":
+            continue
+        product = RACK_PRODUCT.get(str(st.get("device")))
+        for c in st.get("cases") or []:
+            tid = tc_id(st["issueKey"], c["no"])
+            if not product:
+                skipped.append("%s: 장비 %s 는 랙 하네스 대상이 아님" % (tid, st.get("device")))
+                continue
+            if tid in taken:
+                skipped.append("%s: 손으로 적은 같은 번호가 이미 있어 자동 후보는 넣지 않음" % tid)
+                continue
+            steps, n, bad = [], 0, ""
+            for s in c.get("steps") or []:
+                do = s.get("do")
+                if do == "ACTION":
+                    steps.append(A(str(s.get("action"))))
+                    continue
+                n += 1
+                if do == "CHECK":
+                    steps.append(C(n, s["pattern"], int(float(s.get("timeout") or 300)), match=s.get("match") or "CONTAINS"))
+                elif do == "ABSENT":
+                    steps.append(N(n, s["pattern"]))
+                elif do == "SHELL_CHECK":
+                    steps.append(SC(n, s["cmd"], s["expect"]))
+                else:
+                    bad = "스텝 종류 %s 는 아직 자동으로 시트에 못 넣음" % do
+                    break
+            if bad or not steps:
+                skipped.append("%s: %s" % (tid, bad or "스텝 없음"))
+                continue
+            note = "자동 반영: %s 커밋 %s / 검증1 %s 통과, 검증2 동의 / 원래 %s / 명령은 검증1 그대로, 기대값은 그때의 실제 출력으로 검산 / 승인 %s" % (
+                st["issueKey"], str(st.get("sha"))[:8], st.get("device"), c["no"], str(st.get("approvedAt"))[:10])
+            new = case(st["issueKey"], int(re.sub(r"\D", "", c["no"])), product, safe_name(c.get("name")),
+                       "[%s] %s" % (st["issueKey"], c.get("purpose") or ""), steps, note)
+            errs = check(new, quiet_base=True)
+            if errs:
+                skipped.append("%s: 검사에서 걸림 — %s" % (tid, errs[0]))
+                continue
+            rows += new
+            taken.add(tid)
+    return rows, skipped
+
+
+def build_xvd():
+    """승인된 XVD 후보를 회사 PC 실행기(xvd_run.py)용 spec 으로. 랙으로는 보내지 않는다."""
+    cases, skipped = [], []
+    for st in load_store():
+        if st.get("harness") != "xvd":
+            continue
+        for c in st.get("cases") or []:
+            tid, steps, bad = tc_id(st["issueKey"], c["no"]), [], ""
+            for s in c.get("steps") or []:
+                do = s.get("do")
+                if do == "shell":
+                    steps.append({"do": "shell", "cmd": s["cmd"], "expect": s["expect"]})
+                elif do == "wait":
+                    steps.append({"do": "wait", "pattern": s["pattern"], "timeout": int(float(s.get("timeout") or 120))})
+                elif do == "absent":
+                    steps.append({"do": "absent", "pattern": s["pattern"]})
+                elif do == "reboot":
+                    steps.append({"do": "reboot"})
+                elif do == "setting":
+                    steps.append({"do": "setting", "set": s.get("set") or {}})
+                elif do == "fake_ws":
+                    steps.append({"do": "fake_ws", "opts": s.get("opts") or {}})
+                elif do in ("ws_wait", "ws_absent"):
+                    d = {"do": do, "ev": s.get("ev"), "match": s.get("match") or {}}
+                    if do == "ws_wait":
+                        d.update(count=int(s.get("need") or 1), timeout=90)
+                    steps.append(d)
+                else:
+                    bad = "스텝 종류 %s 는 회귀 spec 에 못 넣음" % do
+                    break
+            if bad or not steps:
+                skipped.append("%s: %s" % (tid, bad or "스텝 없음"))
+                continue
+            cases.append({"id": tid, "name": "%s %s" % (st["issueKey"], c.get("name") or ""), "issue": st["issueKey"],
+                          "device": st.get("device"), "purpose": c.get("purpose") or "", "flags": c.get("flags") or [], "steps": steps})
+    if cases or os.path.isfile(XVD_OUT):
+        with open(XVD_OUT, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"_설명": "승인된 XVD-302 회귀 후보(자동 생성). 회사 PC 의 xvd_run.py 로 돈다. 직접 고치지 않는다.", "cases": cases},
+                      f, ensure_ascii=False, indent=2)
+    return cases, skipped
+
+
+def check(rows, quiet_base=False):
     """내보내기 전 검사. 문제 목록을 돌려준다."""
     errs = []
     try:
@@ -134,10 +248,11 @@ def check(rows):
                 errs.append("%s 스텝 %s: 기대값이 완료 표시이거나 양쪽 다 맞는 식이라 판정이 안 됨 (%s)" % (tid, d["STEP"], exp))
             else:
                 # 정상 출력에도, 반대 경우의 출력에도 같이 맞으면 판정이 안 된다.
-                opposite = re.findall(r"echo ([A-Z_]+)", cmd)
-                wrong = [o for o in opposite if o != exp and re.search(exp, o)]
-                if wrong:
-                    errs.append("%s 스텝 %s: 기대값이 반대 출력(%s)에도 맞음" % (tid, d["STEP"], wrong[0]))
+                # 명령이 찍을 수 있는 표시 가운데 둘 이상에 맞으면(예: PRESENT 와 ABSENT 둘 다) 판정이 아니다.
+                tokens = sorted(set(re.findall(r"echo ([A-Z_]+)", cmd)))
+                hit = [o for o in tokens if re.search(exp, o)]
+                if len(hit) >= 2:
+                    errs.append("%s 스텝 %s: 기대값이 반대 출력(%s)에도 맞음" % (tid, d["STEP"], hit[1]))
     return errs
 
 
@@ -152,14 +267,29 @@ def build(path, rows):
 
 
 def main():
+    extra, skipped = store_rows(set(r[1] for r in CASES))
+    CASES.extend(extra)
+    xvd, xskip = build_xvd()
     errs = check(CASES)
     ids = sorted(set(r[1] for r in CASES))
+    print("자동 반영: 하네스 TC %d개, XVD TC %d개" % (len(set(r[1] for r in extra)), len(xvd)))
+    for m in skipped + xskip:
+        print("건너뜀: " + m)
     if errs:
         print("검사 실패 %d건:" % len(errs))
         for e in errs:
             print("  - " + e)
         return 1
     out = os.path.join(HERE, "CRX_regress.xlsx")
+    norm = lambda rows: [["" if c is None else str(c) for c in r] for r in rows]
+    try:
+        old = list(openpyxl.load_workbook(out, read_only=True)["SPEC"].iter_rows(values_only=True))[1:]
+    except Exception:                           # noqa: BLE001
+        old = None
+    if old is not None and norm(old) == norm(CASES):
+        # 내용이 같으면 파일을 다시 쓰지 않는다(xlsx 는 쓸 때마다 해시가 바뀌어 랙 쪽에서 새 파일로 보인다).
+        print("변동 없음: %s (TC %d개, 행 %d개)" % (out, len(ids), len(CASES)))
+        return 0
     build(out, CASES)
     digest = hashlib.sha256(open(out, "rb").read()).hexdigest()
     manifest = {"file": "CRX_regress.xlsx", "sha256": digest, "builtAt": datetime.now().astimezone().replace(microsecond=0).isoformat(),
