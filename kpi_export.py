@@ -29,6 +29,9 @@ REGRESS_DIR = r"C:\qa-bench\regress"
 PROJECTS = ("IX", "CRX3212", "TRX", "XVM", "XVD302")
 SINCE = "2026-01-01"
 KST = timezone(timedelta(hours=9))
+# 근무 시간: 평일 09~18시(점심 포함 9시간). 공휴일은 HOLIDAYS 에 "YYYY-MM-DD" 로 적으면 뺀다(지금은 비어 있다).
+WORK_START, WORK_END = 9, 18
+HOLIDAYS = set()
 
 
 def load_json(path, default=None):
@@ -87,6 +90,21 @@ def t(s):
     return datetime.strptime(s[:19] + s[-5:], "%Y-%m-%dT%H:%M:%S%z")
 
 
+def work_hours(a, b):
+    """a~b 사이의 근무 시간(시간 단위). 평일 WORK_START~WORK_END 만 센다."""
+    a, b = a.astimezone(KST), b.astimezone(KST)
+    total, day = 0.0, a.date()
+    while day <= b.date():
+        if day.weekday() < 5 and day.isoformat() not in HOLIDAYS:
+            s = datetime(day.year, day.month, day.day, WORK_START, tzinfo=KST)
+            e = datetime(day.year, day.month, day.day, WORK_END, tzinfo=KST)
+            lo, hi = max(a, s), min(b, e)
+            if hi > lo:
+                total += (hi - lo).total_seconds() / 3600
+        day += timedelta(days=1)
+    return total
+
+
 def my_spans(log, me):
     """담당자가 나였던 구간들: [{from, to, status, byMe}]. to 가 없으면 아직 내 손에 있다."""
     spans, cur, status = [], None, ""
@@ -125,7 +143,8 @@ def lead(j):
         for i, s in enumerate(c["spans"]):
             if s.get("to") and s.get("byMe") and s["from"][:10] >= SINCE:
                 rows.append({"key": key, "type": c["type"], "from": s["from"][:16], "to": s["to"][:16], "nth": i + 1,
-                             "status": s.get("status", ""), "h": round((t(s["to"]) - t(s["from"])).total_seconds() / 3600, 1)})
+                             "status": s.get("status", ""), "h": round((t(s["to"]) - t(s["from"])).total_seconds() / 3600, 1),
+                             "wh": round(work_hours(t(s["from"]), t(s["to"])), 1)})
     write_json(CACHE, cache)
     return rows
 
@@ -163,15 +182,17 @@ def main():
     except Exception:
         pass
     rows = lead(Jira())
-    data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress()}
+    data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(),
+            "work": {"start": WORK_START, "end": WORK_END, "holidays": len(HOLIDAYS)}}
     # 숫자가 그대로면 파일을 다시 쓰지 않는다. 만든 시각만 바뀌어 매번 대시보드에 다시 올라가는 것을 막는다.
     old = load_json(OUT, {}) or {}
     same = dict(old, builtAt=None) == dict(data, builtAt=None)
     if not same:
         write_json(OUT, data)
     print("변동 없음 (파일 그대로)" if same else "바뀜 (파일 다시 씀)")
-    hs = [r["h"] for r in rows]
-    print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간" % (len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0))
+    hs, ws = [r["h"] for r in rows], [r["wh"] for r in rows]
+    print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간 (근무 시간 기준 %.1f시간)" % (
+        len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0, statistics.median(ws) if ws else 0))
     print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
     print(OUT, os.path.getsize(OUT), "bytes")
     return 0
