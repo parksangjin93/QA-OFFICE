@@ -44,9 +44,18 @@ def SC(no, cmd, expect, method=""):
     return (no, method or cmd, "SHELL_CHECK", "%s::%s" % (cmd, expect), 30, "ACTION", "REGEX", None)
 
 
+# 일감 번호만 쓰면 프로젝트가 달라도 번호가 겹친다(IX-163 과 CRX3212-163). CRX3212 는 예전 그대로 두고 나머지는 글자를 붙인다.
+ID_PREFIX = {"CRX3212": "", "XVD302": "X", "IX": "I", "TRX": "T", "XVM": "M", "PNX": "P"}
+
+
+def make_id(issue, n):
+    proj, _, num = str(issue).rpartition("-")
+    return "J%s%s_%02d" % (ID_PREFIX.get(proj, proj[:1].upper()), re.sub(r"\D", "", num), int(n))
+
+
 def case(issue, n, product, name, purpose, steps, note):
     """한 TC 의 행들. TC_ID 는 J<일감 숫자>_<두 자리>. 비고는 첫 행에만 적는다."""
-    tc_id = "J%s_%02d" % (re.sub(r"\D", "", issue.split("-")[-1]), n)
+    tc_id = make_id(issue, n)
     tag = "regression,jira,%s" % issue
     rows = []
     for i, (no, method, typ, value, timeout, tfrom, match, scope) in enumerate(steps):
@@ -105,7 +114,7 @@ XVD_OUT = os.path.join(HERE, "XVD_regress.json")
 
 
 def tc_id(issue, no):
-    return "J%s_%02d" % (re.sub(r"\D", "", issue.split("-")[-1]), int(re.sub(r"\D", "", str(no)) or 0))
+    return make_id(issue, int(re.sub(r"\D", "", str(no)) or 0))
 
 
 def safe_name(text):
@@ -156,8 +165,12 @@ def store_rows(taken):
             if bad or not steps:
                 skipped.append("%s: %s" % (tid, bad or "스텝 없음"))
                 continue
-            note = "자동 반영: %s 커밋 %s / 검증1 %s 통과, 검증2 동의 / 원래 %s / 명령은 검증1 그대로, 기대값은 그때의 실제 출력으로 검산 / 승인 %s" % (
-                st["issueKey"], str(st.get("sha"))[:8], st.get("device"), c["no"], str(st.get("approvedAt"))[:10])
+            if st.get("origin") == "escape":
+                note = "자동 반영(유출 결함): %s 재발 방지 TC / 초안은 Claude 가 일감과 수정 커밋으로 작성 / 회사 PC %s 에서 한 번 돌려 통과(FW %s), 기대값은 그때 출력으로 검산 / 수정 전 펌웨어에서 실패하는지는 확인 안 함 / 승인 %s" % (
+                    st["issueKey"], st.get("device"), st.get("fw") or "모름", str(st.get("approvedAt"))[:10])
+            else:
+                note = "자동 반영: %s 커밋 %s / 검증1 %s 통과, 검증2 동의 / 원래 %s / 명령은 검증1 그대로, 기대값은 그때의 실제 출력으로 검산 / 승인 %s" % (
+                    st["issueKey"], str(st.get("sha"))[:8], st.get("device"), c["no"], str(st.get("approvedAt"))[:10])
             new = case(st["issueKey"], int(re.sub(r"\D", "", c["no"])), product, safe_name(c.get("name")),
                        "[%s] %s" % (st["issueKey"], c.get("purpose") or ""), steps, note)
             errs = check(new, quiet_base=True)
@@ -227,8 +240,8 @@ def check(rows, quiet_base=False):
     for r in rows:
         d = dict(zip(HEADERS, r))
         tid = d["TC_ID"]
-        if not re.match(r"^J\d+_\d\d$", tid):
-            errs.append("%s: TC_ID 형식이 J<일감>_<두 자리> 가 아님" % tid)
+        if not re.match(r"^J[A-Z]?\d+_\d\d$", tid):
+            errs.append("%s: TC_ID 형식이 J[글자]<일감>_<두 자리> 가 아님" % tid)
         if tid in taken:
             errs.append("%s: 정기 시트에 같은 번호가 있음" % tid)
         key = re.search(r"regression,jira,([A-Z0-9]+-\d+)$", d["TAG"] or "")

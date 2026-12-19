@@ -13,3 +13,4 @@ qa_base/
 fw_test/
 runs/
 xvd_state_*.json
+escape_runs/
