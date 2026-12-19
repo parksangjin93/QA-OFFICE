@@ -494,6 +494,14 @@ def main():
             print("초안 뼈대 %s: %s" % ("만듦" if made else "건너뜀", msg))
         except Exception as e:
             print("초안 뼈대를 만들지 못함 (%s: %s)" % (type(e).__name__, e))
+        # 회귀 후보: 통과·동의한 TC 의 기대값을 판정형으로 바꿔 통과 로그로 검산한다(Claude 한 번, 도구 없음).
+        # 회귀 시트에는 넣지 않는다. 실패해도 검증 결과는 그대로다.
+        try:
+            import regress_candidates
+            made, msg = regress_candidates.make(base, job["id"])
+            print("회귀 후보 %s: %s" % ("만듦" if made else "건너뜀", msg))
+        except Exception as e:
+            print("회귀 후보를 만들지 못함 (%s: %s)" % (type(e).__name__, e))
     return 0 if req["state"] == "끝남" else 1
 
 

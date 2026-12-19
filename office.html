@@ -432,7 +432,7 @@ h1,h2{margin:0}
         i += 2;
         while (i < lines.length && /^\|/.test(lines[i])) {
           var r = tb.insertRow();
-          mdCells(lines[i]).forEach(function (c, k) { var td = r.insertCell(); mdInline(td, c); if (!c && blank.indexOf(k) >= 0) td.className = 'blank'; else if (/^(실패|확인 필요|반박|근거 부족|다시 볼 것)$/.test(c)) td.className = 'bad'; });
+          mdCells(lines[i]).forEach(function (c, k) { var td = r.insertCell(); mdInline(td, c); if (!c && blank.indexOf(k) >= 0) td.className = 'blank'; else if (/^(실패|확인 필요|반박|근거 부족|다시 볼 것|탈락)$/.test(c)) td.className = 'bad'; });
           i++;
         }
         continue;
@@ -454,9 +454,9 @@ h1,h2{margin:0}
     }
   }
   function closeSkeleton() { $('skel').classList.remove('open'); }
-  async function openSkeleton(id, key) {
-    var url = '/skeleton?id=' + encodeURIComponent(id), body = $('skelBody');
-    $('skelTitle').textContent = key + ' 초안 뼈대';
+  async function openSkeleton(id, key, kind) {
+    var url = (kind === 'regress' ? '/regress?id=' : '/skeleton?id=') + encodeURIComponent(id), body = $('skelBody');
+    $('skelTitle').textContent = key + (kind === 'regress' ? ' 회귀 후보' : ' 초안 뼈대');
     $('skelRaw').href = url;
     body.textContent = '불러오는 중…';
     $('skel').classList.add('open');
@@ -512,6 +512,12 @@ h1,h2{margin:0}
       } else
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
+      if (j.regress) {
+        var rg = document.createElement('a'); rg.textContent = '회귀 후보 ' + (j.regress['후보'] || 0); rg.href = '/regress?id=' + encodeURIComponent(j.id);
+        rg.onclick = (function (id, key) { return function (ev) { ev.preventDefault(); openSkeleton(id, key, 'regress'); }; })(j.id, j.issueKey || j.id);
+        rg.title = '검증을 통과한 TC 가운데 회귀 시험으로 쓸 수 있는 후보입니다. 아직 회귀 시트에는 들어가지 않았습니다.';
+        rg.style.cssText = 'margin-left:8px;font-weight:400'; now.appendChild(rg);
+      }
       var rm = document.createElement('button'); rm.type = 'button'; rm.textContent = '삭제'; rm.title = '현황판에서 지웁니다(작업 파일은 검토함 archive\\jobs 로 옮김)';
       rm.style.cssText = 'float:right;margin-left:8px;border:1px solid #d8d2c4;color:#8a8172;background:transparent;border-radius:8px;padding:0 8px;font:inherit;font-size:12px;cursor:pointer';
       rm.onclick = async function () {

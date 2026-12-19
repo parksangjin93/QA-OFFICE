@@ -653,7 +653,7 @@ def _job_row(job):
             "createdAt": job.get("createdAt"), "mode": job.get("mode"),
             "steps": dict((k, steps.get(k)) for k in ("review", "tc", "verify1", "verify2")),
             "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now,
-            "skeleton": bool(job.get("skeleton"))}
+            "skeleton": bool(job.get("skeleton")), "regress": (job.get("regress") or {}).get("counts")}
 
 
 def _ack_key(job):
@@ -1764,6 +1764,15 @@ class Handler(BaseHTTPRequestHandler):
                 text = read_text(os.path.join(BASE, "work", jid, "draft_skeleton.md"), "")
                 if not text:
                     return self._send(404, {"ok": False, "message": "아직 초안 뼈대가 없습니다."})
+                return self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
+            if url.path == "/regress":
+                # 회귀 후보 보기(읽기만). 작업 id 는 queue 에 있는 이름만 받는다.
+                jid = (parse_qs(url.query).get("id") or [""])[0]
+                if not jid or os.path.basename(jid) != jid or not os.path.isfile(os.path.join(BASE, "queue", jid + ".json")):
+                    return self._send(404, {"ok": False, "message": "그런 작업이 없습니다."})
+                text = read_text(os.path.join(BASE, "work", jid, "regress_candidates.md"), "")
+                if not text:
+                    return self._send(404, {"ok": False, "message": "아직 회귀 후보가 없습니다."})
                 return self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
             if url.path == "/api/drafts":
                 box = "archive" if (parse_qs(url.query).get("box") or [""])[0] == "archive" else "drafts"
