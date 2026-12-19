@@ -29,7 +29,7 @@ REGRESS_DIR = r"C:\qa-bench\regress"
 PROJECTS = ("IX", "CRX3212", "TRX", "XVM", "XVD302")
 SINCE = "2026-01-01"
 KST = timezone(timedelta(hours=9))
-# 근무 시간: 평일 09~18시(점심 포함 9시간). 공휴일은 HOLIDAYS 에 "YYYY-MM-DD" 로 적으면 뺀다(지금은 비어 있다).
+# 근무 시간: 평일 09~18시(점심 포함 9시간). 공휴일은 holidays_kr.json 에 적힌 날을 뺀다.
 WORK_START, WORK_END = 9, 18
 HOLIDAYS = set()
 
@@ -181,6 +181,9 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+    for year, days in (load_json(os.path.join(HERE, "holidays_kr.json"), {}) or {}).items():
+        if not year.startswith("_"):
+            HOLIDAYS.update(str(x) for x in days)
     rows = lead(Jira())
     data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(),
             "work": {"start": WORK_START, "end": WORK_END, "holidays": len(HOLIDAYS)}}
