@@ -10,3 +10,6 @@ results/
 nettest/
 fw_restore/
 qa_base/
+fw_test/
+runs/
+xvd_state_*.json
