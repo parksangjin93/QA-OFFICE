@@ -65,6 +65,8 @@ def case(issue, n, product, name, purpose, steps, note):
 
 
 CASES = []
+# 손으로 적은 일감의 수정 커밋과 통과를 확인한 펌웨어(자동 반영분은 store 에서 온다)
+NEEDS = {"CRX3212-705": {"commit": "a5609610", "verifiedOn": "trx3208", "verifiedFw": "X705.1"}}
 
 # ---- CRX3212-705 (USB ADB, 커밋 a5609610). 검증1 2026-12-15 회사 PC trx3208 X705.1, 검증2 동의.
 I705 = "CRX3212-705"
@@ -294,31 +296,54 @@ def main():
             print("  - " + e)
         return 1
     out = os.path.join(HERE, "CRX_regress.xlsx")
+    man_path = os.path.join(HERE, "CRX_regress.manifest.json")
     norm = lambda rows: [["" if c is None else str(c) for c in r] for r in rows]
     try:
         old = list(openpyxl.load_workbook(out, read_only=True)["SPEC"].iter_rows(values_only=True))[1:]
     except Exception:                           # noqa: BLE001
         old = None
-    if old is not None and norm(old) == norm(CASES):
-        # 내용이 같으면 파일을 다시 쓰지 않는다(xlsx 는 쓸 때마다 해시가 바뀌어 랙 쪽에서 새 파일로 보인다).
+    try:
+        with open(man_path, encoding="utf-8") as f:
+            old_man = json.load(f)
+    except Exception:                           # noqa: BLE001
+        old_man = {}
+    same = old is not None and norm(old) == norm(CASES)
+    if same:
+        # 내용이 같으면 시트를 다시 쓰지 않는다(xlsx 는 쓸 때마다 해시가 바뀌어 랙 쪽에서 새 파일로 보인다).
         print("변동 없음: %s (TC %d개, 행 %d개)" % (out, len(ids), len(CASES)))
-        return 0
-    build(out, CASES)
-    digest = hashlib.sha256(open(out, "rb").read()).hexdigest()
-    manifest = {"file": "CRX_regress.xlsx", "sha256": digest, "builtAt": datetime.now().astimezone().replace(microsecond=0).isoformat(),
-                "cases": ids, "rows": len(CASES), "issues": sorted(set(r[15].split(",")[-1] for r in CASES))}
-    with open(os.path.join(HERE, "CRX_regress.manifest.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=2)
-    print("만듦: %s (TC %d개, 행 %d개) sha256 %s" % (out, len(ids), len(CASES), digest[:12]))
+        digest, built = old_man.get("sha256") or hashlib.sha256(open(out, "rb").read()).hexdigest(), old_man.get("builtAt")
+    else:
+        build(out, CASES)
+        digest, built = hashlib.sha256(open(out, "rb").read()).hexdigest(), datetime.now().astimezone().replace(microsecond=0).isoformat()
+        print("만듦: %s (TC %d개, 행 %d개) sha256 %s" % (out, len(ids), len(CASES), digest[:12]))
+    # needs: 일감마다 이 TC 가 통과하려면 펌웨어에 들어 있어야 하는 수정 커밋과, 회사 PC 에서 통과를 확인한 펌웨어.
+    # 그 커밋이 없는 펌웨어에서는 실패하는 것이 맞다. 랙은 이 값을 보고 돌릴지 정한다.
+    needs = dict(NEEDS)
+    for st in load_store():
+        if st.get("harness") == "bench" and any(tc_id(st["issueKey"], c["no"]) in ids for c in st.get("cases") or []):
+            needs.setdefault(st["issueKey"], {"commit": str(st.get("sha") or "")[:8], "verifiedOn": st.get("device"), "verifiedFw": st.get("fw")})
+    manifest = {"file": "CRX_regress.xlsx", "sha256": digest, "builtAt": built, "cases": ids, "rows": len(CASES),
+                "issues": sorted(set(r[15].split(",")[-1] for r in CASES)), "needs": needs}
+    if manifest != old_man:
+        with open(man_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
     if "--publish" in sys.argv:
+        # 내보내기 폴더와 다른 파일만 올린다(README·manifest 만 바뀐 경우에도 올라가게).
         os.makedirs(EXPORT, exist_ok=True)
+        sent = []
         for name in ("CRX_regress.xlsx", "CRX_regress.manifest.json", "README.md"):
-            src = os.path.join(HERE, name)
-            if os.path.isfile(src):
-                shutil.copyfile(src, os.path.join(EXPORT, name))
-        print("올림: " + EXPORT)
+            src, dst = os.path.join(HERE, name), os.path.join(EXPORT, name)
+            if not os.path.isfile(src):
+                continue
+            try:
+                eq = open(src, "rb").read() == open(dst, "rb").read()
+            except OSError:
+                eq = False
+            if not eq:
+                shutil.copyfile(src, dst)
+                sent.append(name)
+        print("올림: %s (%s)" % (EXPORT, ", ".join(sent)) if sent else "올릴 것 없음(내보내기 폴더와 같음)")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

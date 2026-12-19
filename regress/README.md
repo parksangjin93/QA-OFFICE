@@ -65,3 +65,19 @@ cd C:\qa-bench\regress
 - 손으로 적은 같은 번호(J705_xx)가 있으면 자동 후보는 넣지 않는다. 설정을 바꾸는 TC(SETTING)는 아직 자동으로 넣지 않는다.
 - 내용이 그대로면 파일을 다시 쓰지 않는다. manifest 의 sha256 이 바뀌었을 때만 새로 받아 가면 된다.
 - XVD-302 후보는 `XVD_regress.json`(회사 PC 실행기용)으로 따로 나오고 랙으로는 올리지 않는다.
+
+## 어느 펌웨어에서 돌려야 하나 (2026-12-19 추가)
+
+- 회귀 TC 는 그 일감의 수정이 들어간 펌웨어에서만 통과한다. 수정 전 펌웨어에서 실패하는 것은 정상이고, 결함이 아니다.
+- `CRX_regress.manifest.json` 의 `needs` 에 일감마다 필요한 수정 커밋(`commit`), 회사 PC 에서 통과를 확인한 장비(`verifiedOn`)와 펌웨어(`verifiedFw`)가 있다.
+  예: `"CRX3212-705": {"commit": "a5609610", "verifiedOn": "trx3208", "verifiedFw": "X705.1"}`
+- 랙 장비의 펌웨어에 그 커밋이 들어 있는지 모르면 돌리지 않는다. 그 커밋이 들어간 정식 RC 가 랙에 올라온 뒤에 돌리면 된다.
+- 정기 실행(run_until)이 도는 동안에는 돌리지 않는다. 장비 입력을 정기 실행이 쥐고 있다.
+
+## 결과를 회사 PC 로 넘기는 형식 (랙 세션 mkresult.py, 2026-12-19)
+
+- 위치: `rack_export\regress\results\<장비>_<yyyymmdd_HHMMSS>.json`
+- 내용: `{"at", "endedAt", "dut", "product", "fw", "spec", "specSha256", "harness", "runDir", "cases": [{"id", "outcome", "reason"}]}`
+  outcome 은 passed / failed / skipped / infra. reason 은 통과가 아닐 때만.
+- TC 가 전부 건너뛰어진 실행은 올리지 않는다.
+- 정기 시트로 옮긴 번호는 `results\moved.json` 에 `{"J705_04": "TC258"}` 꼴로 남긴다. 2026-12-19 기준 다음 번호는 TC258 이다.

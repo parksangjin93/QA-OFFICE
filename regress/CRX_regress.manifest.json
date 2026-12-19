@@ -12,5 +12,12 @@
   "rows": 17,
   "issues": [
     "CRX3212-705"
-  ]
+  ],
+  "needs": {
+    "CRX3212-705": {
+      "commit": "a5609610",
+      "verifiedOn": "trx3208",
+      "verifiedFw": "X705.1"
+    }
+  }
 }
