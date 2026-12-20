@@ -40,7 +40,7 @@ _ACTION_STAGGER_LOCK_PATH = Path(tempfile.gettempdir()) / "crx_harness_action_st
 # 중이었음). 간격을 늘려 겹칠 확률 자체를 더 낮춘다. 완전한 보장은
 # 아니고, 확률을 줄이는 완화책이라는 점은 그대로다.
 ACTION_STAGGER_MIN_GAP_S = 20.0
-_STAGGERED_ACTIONS = frozenset({"POWER_CYCLE", "ACC_CYCLE", "SOFT_CYCLE", "HARD_REBOOT"})
+_STAGGERED_ACTIONS = frozenset({"POWER_CYCLE", "ACC_CYCLE", "COLD_BOOT", "SOFT_CYCLE", "HARD_REBOOT"})
 
 
 def _stagger_action_start(min_gap_s: float = ACTION_STAGGER_MIN_GAP_S) -> None:
@@ -200,6 +200,10 @@ class DutConfig:
     # PDU 의 실제 채널 번호. relay_channel 에 오프셋을 더해 쓰지 말 것.
     pdu_channel: int = 0
     pdu_alias: str = ""               # power_status 별칭 대조용 (부분 일치)
+    # COLD_BOOT 용. VCC(B+) 가 릴레이에 따로 물린 장비만 적는다(2026-12-21 IX3000).
+    pdu_vcc_channel: int = 0
+    pdu_vcc_alias: str = ""
+    vcc_off_s: float = 10.0           # VCC 를 끊어 두는 시간. 짧으면 잔류 전하로 콜드부트가 안 된다
 
     # 2026-09-10 CRX3212 실측 2회. 타임아웃은 실측의 2배 이상으로 잡았다.
     #   ACC 차단 -> ACC Remove          즉시
@@ -293,6 +297,7 @@ class OfflineDut(Dut):
         # IX3000 은 "U-Boot 20", "(MICOM) ACC Remove" 로 찍힌다(2026-12-14 회사 PC 에서 추가)
         "POWER_CYCLE": r"Loader Start|U-Boot 20",
         "ACC_CYCLE": r"\((?:micom|MICOM)\) ACC Remove",
+        "COLD_BOOT": r"\((?:micom|MICOM)\) ACC Remove",
         "SOFT_CYCLE": r"Record\[INT\] Status Change : \[Off\]",
         "HARD_REBOOT": r"Stopping DHCP server",
     }
@@ -555,6 +560,8 @@ class UartDut(Dut):
                 self.power_cycle()
             elif name == "ACC_CYCLE":
                 self.acc_cycle()
+            elif name == "COLD_BOOT":
+                self.acc_cycle(cold=True)
             elif name == "SOFT_CYCLE":
                 self.soft_cycle()
             elif name == "HARD_REBOOT":
@@ -580,9 +587,13 @@ class UartDut(Dut):
         self.relay.set(self.cfg.relay_channel, True)
         self._logged_in = False
 
-    def acc_cycle(self) -> None:
+    def acc_cycle(self, cold: bool = False) -> None:
         """
         PDU 로 ACC 라인만 끊었다 다시 넣는다. 이그니션 사이클이다.
+
+        cold=True (ACTION COLD_BOOT, 2026-12-21): ACC 를 끊고 정상 종료를 기다린 뒤
+        VCC(B+) 도 vcc_off_s 초 끊었다가 VCC -> ACC 순서로 다시 넣는다. 정상 종료 뒤의
+        콜드부트다. 동작 중에 전원을 뽑는 시험(전원 유실)이 아니다.
 
         B+ 는 살아 있으므로 콜드부트가 아니다. 대신 MICOM 이 전원 관리
         전체를 태우기 때문에 SOFT_CYCLE 과 종료 경로가 다르다.
@@ -597,6 +608,10 @@ class UartDut(Dut):
         """
         if self.relay is None:
             raise InfraError("전원 컨트롤러가 구성되지 않음 (ACC_CYCLE 불가)")
+        vch = int(self.cfg.pdu_vcc_channel or 0)
+        if cold and not vch:
+            raise InfraError(f"'{self.cfg.name}' 은 duts.yaml 에 pdu_vcc_channel 이 없음 (COLD_BOOT 불가)")
+        vcc = {"off": False}
 
         ch = self.cfg.pdu_channel
         # 이 사이클에서 나온 줄만 본다 (한 TC 에 ACC_CYCLE 이 둘 이상일 때
@@ -609,7 +624,7 @@ class UartDut(Dut):
         self.relay.set(ch, False)
         restored = False
         success = False
-        note = {"action": "ACC_CYCLE", "hang": False, "ok": False}
+        note = {"action": "COLD_BOOT" if cold else "ACC_CYCLE", "hang": False, "ok": False}
         self.cycle_notes.append(note)
         try:
             # 1. 자극이 먹었는지부터 확인한다.
@@ -679,6 +694,16 @@ class UartDut(Dut):
             # 3. 전원이 실제로 내려간 뒤 잠깐 둔다.
             time.sleep(self.cfg.off_settle_s)
 
+            # 3-1. 콜드부트: VCC 도 끊었다가 먼저 넣는다(ACC 는 그 뒤에).
+            if cold:
+                vcc["off"] = True       # 명령을 보내기 전에 표시한다(보낸 뒤 오류가 나도 아래에서 다시 넣게)
+                self.relay.set(vch, False)
+                print(f"[{self.cfg.name}] COLD_BOOT: VCC CH{vch} 차단 {self.cfg.vcc_off_s}s")
+                time.sleep(self.cfg.vcc_off_s)
+                self.relay.set(vch, True)
+                vcc["off"] = False
+                time.sleep(2.0)
+
             # 4. 재인가
             self.relay.set(ch, True)
             restored = True
@@ -705,6 +730,13 @@ class UartDut(Dut):
             success = True
             note["ok"] = True
         finally:
+            if vcc["off"]:
+                # VCC 를 끊은 채로는 절대 빠져나가지 않는다.
+                try:
+                    self.relay.set(vch, True)
+                    time.sleep(2.0)
+                except Exception:                            # noqa: BLE001
+                    pass
             if not success:
                 if not restored:
                     # 실패로 빠져나가는 길에도 전원은 돌려놓는다.

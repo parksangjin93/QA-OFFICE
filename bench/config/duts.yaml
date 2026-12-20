@@ -156,6 +156,8 @@ duts:
     pdu_url: "http://127.0.0.1:8767/mcp/PDU"
     pdu_channel: 4
     pdu_alias: "IX3000 ACC"
+    pdu_vcc_channel: 5            # 2026-12-21 사용자 확인: CH5 = IX3000 VCC. ACTION COLD_BOOT 만 건드린다
+    pdu_vcc_alias: "IX3000 VCC"
     app_process: dr_app
     shutdown_timeout_s: 240       # ACC 를 끊고 종료 표시까지 1분 반~2분 걸린다(2026-12-14 실측). 기본 150 은 빠듯하다
     # IX3000 은 로그 문구가 CRX 계열과 다르다(2026-12-14 실측: ACC 끊음 → 약 84초 뒤 SHUTDOWN → 8초 뒤 앱 종료 → 3초 뒤 재시작 표시,

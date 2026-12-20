@@ -10,6 +10,7 @@ pytest 공통 설정.
 
 from __future__ import annotations
 
+import time
 import os
 import re
 from pathlib import Path
@@ -290,6 +291,9 @@ def dut(request, dut_config):
     if raw.get("pdu_url"):
         # 회사 PC: 릴레이가 둘이고 장비마다 CoTerm 이 다르다. 이 장비는 자기 ACC 채널 하나만 건드린다.
         client_kw["allowed_channels"] = [int(dut_config.pdu_channel)] if dut_config.pdu_channel else []
+        if dut_config.pdu_channel and dut_config.pdu_vcc_channel:
+            # COLD_BOOT 를 쓰는 장비(IX3000)만 자기 VCC 채널을 하나 더 건드린다.
+            client_kw["allowed_channels"].append(int(dut_config.pdu_vcc_channel))
     relay = PduRelay(PduClient(**client_kw))
     if dut_config.pdu_channel:
         # 채널 번호는 맞는데 물리 대상이 바뀐 경우는 별칭으로만 잡힌다.
@@ -299,6 +303,12 @@ def dut(request, dut_config):
                             {dut_config.name: dut_config.pdu_alias} if
                             dut_config.pdu_alias else None)
             print(f"[{dut_config.name}] PDU CH{dut_config.pdu_channel} 확인")
+            if dut_config.pdu_vcc_channel:
+                if not dut_config.pdu_vcc_alias:
+                    raise PduError("pdu_vcc_channel 을 쓰려면 pdu_vcc_alias 도 적어야 합니다(엉뚱한 장비 전원을 끊지 않게)")
+                relay.preflight({dut_config.name + " VCC": dut_config.pdu_vcc_channel},
+                                {dut_config.name + " VCC": dut_config.pdu_vcc_alias})
+                print(f"[{dut_config.name}] PDU CH{dut_config.pdu_vcc_channel} (VCC) 확인")
         except PduError as e:
             src.stop()
             pytest.fail(f"PDU 점검 실패\n  {e}", pytrace=False)
@@ -311,6 +321,16 @@ def dut(request, dut_config):
         # 2026-12-09: 지난 실행이 ACC 를 끈 직후 중단되면(12/8 16:59 trx3208)
         # 릴레이가 꺼진 채로 남는다. 그러면 아래 로그인이 매번 180초 뒤
         # "셸 응답 없음" 으로 끝난다. 자기 채널이 꺼져 있으면 켜고 부팅을 기다린다.
+        if dut_config.pdu_channel and dut_config.pdu_vcc_channel:
+            # 지난 실행이 COLD_BOOT 도중에 끊겨 VCC 가 꺼진 채 남았으면 먼저 켠다(ACC 는 아래에서).
+            try:
+                v_state = relay.client.channels().get(int(dut_config.pdu_vcc_channel))
+                if v_state is not None and not v_state["on"]:
+                    print(f"[{dut_config.name}] PDU CH{dut_config.pdu_vcc_channel} (VCC) 가 꺼져 있음 -> 켬")
+                    relay.set(dut_config.pdu_vcc_channel, True)
+                    time.sleep(2.0)
+            except PduError as e:
+                print(f"[{dut_config.name}] 경고: VCC 채널 상태 확인 실패 - {e}")
         if dut_config.pdu_channel:
             try:
                 ch_state = relay.client.channels().get(int(dut_config.pdu_channel))
