@@ -1,8 +1,12 @@
 {
   "jobs": [
-    "crx_1.3.x_0da004b5_CRX3212-704",
-    "crx_1.3.x_a5609610_CRX3212-705",
-    "ithaca_2.0.x_f99ebf29_IX-834",
-    "xvd302_xt_dev_37fc700b_XVD302-715"
+    "ithaca_2.0.x_20695da3_IX-834",
+    "ithaca_2.0.x_86914cab_IX-845",
+    "xvd302_vz_dev_77dae89f_XVD302-756",
+    "xvd302_xt_dev_18a85af5_XVD302-756",
+    "xvd302_xt_dev_844bac9d_XVD302-757",
+    "xvd302_xt_dev_ac4eed47_XVD302-759",
+    "xvd302_xt_dev_dc8d6162_XVD302-740",
+    "xvd302_xt_dev_dcff42eb_XVD302-752"
   ]
 }

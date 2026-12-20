@@ -139,6 +139,28 @@ def v1_active(base, max_min):
     return out
 
 
+def psu_hold(conf, device):
+    """이 장비가 쓰는 전원공급기(PSU)의 전압을 다른 장비의 TC 가 바꿔 둔 중이면 그 잠금 내용. 아니면 None.
+    잠금을 잡은 실행이 죽어 있으면 설정의 psuRecover 명령(처음 전압으로 되돌리는 것)을 한 번 돌리고 다시 본다."""
+    path = (conf.get("psuLocks") or {}).get(device)
+    if not path or not os.path.exists(path):
+        return None
+    cmd = conf.get("psuRecover")
+    if cmd:
+        try:
+            r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=60,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            print("PSU: " + r.stdout.decode("utf-8", "replace").strip()[:200])
+        except Exception as e:
+            print("PSU 복구 명령을 돌리지 못함: %s" % type(e).__name__)
+    if not os.path.exists(path):
+        return None
+    try:
+        return load_json(path)
+    except (OSError, ValueError):
+        return {"dut": "?"}
+
+
 def take_lock(lock, data, max_min):
     """잠금 파일을 새로 만든다. 이미 있으면(다른 실행이 방금 잡았으면) False. 너무 오래된 잠금은 지우고 잡는다."""
     os.makedirs(os.path.dirname(lock), exist_ok=True)
@@ -397,6 +419,17 @@ def main():
         except OSError:
             pass
         print("동시 실행 한도를 넘어 잠금을 놓음: " + job["id"])
+        return 0
+    held = psu_hold(conf, device) if step == "verify1" else None
+    if held:
+        # XVD 실행기는 PSU 잠금을 만든 뒤 이쪽 검증1 잠금을 보고, 여기서는 검증1 잠금을 잡은 뒤 PSU 잠금을 본다(틈이 없게).
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+        update_request(job_path, waiting="같은 전원공급기를 쓰는 %s 의 TC 가 전압을 바꿔 둔 중이라 기다림 (%s 확인)"
+                       % (held.get("dut"), datetime.now(KST).strftime("%H:%M")))
+        print("PSU 전압이 바뀌어 있어 기다림: " + job["id"])
         return 0
     try:
         folder = "qa_base_" + "".join(c for c in device if c.isalnum() or c == "_") if step == "verify1" and device else "qa_base"

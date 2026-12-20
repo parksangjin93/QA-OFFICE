@@ -130,6 +130,8 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
       {"do": "tmpfile", "cmd": "mktemp", "expect": "^/tmp/", "reject": "^/data/local/tmp"},
       {"do": "ishell", "send": ["env", "umask"], "prompt_expect": "정규식", "prompt_reject": "정규식", "expect": "정규식"},
       {"do": "push_pull", "size_mib": 32, "remote_dir": "/tmp", "max_push_s": 60, "max_pull_s": 60}
+      {"do": "psu", "volts": 11.5, "wait_s": 300}
+      {"do": "psu", "restore": true}
   ]}]}
   ```
 
@@ -144,8 +146,9 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
   | `tmpfile` | `mktemp`(또는 `mktemp -d`, `-p 경로`, 틀 지정)로 임시 파일을 만든다. 나온 경로가 `expect` 에 맞고 `reject` 에 안 맞아야 한다. 방금 만든 빈 파일·빈 폴더만 지우고, 지워졌는지 확인한다. 다른 명령을 붙이면 실행하지 않는다 |
   | `ishell` | 명령 없이 `adb shell` 을 연다. 처음 뜬 프롬프트를 `prompt` 로 적고, `send` 의 명령을 한 줄씩 보낸 뒤 `exit` 한다. `prompt_expect` 는 프롬프트에, `prompt_reject` 와 `expect` 는 주고받은 전체 글에 건다. 전체 글은 events.jsonl 의 `transcript` 와 syslog.log 의 표시 줄에 남는다. top·vi 처럼 화면을 다시 그리는 명령은 쓰지 않는다 |
   | `push_pull` | PC 에서 만든 `size_mib`(1~64) MiB 파일을 `remote_dir`(`/tmp`, `/data/local/tmp`, `/mnt/mmc0` 중 하나)로 올렸다 받아 해시를 대조한다. 걸린 시간을 `push_s`, `pull_s` 로 적는다. `max_push_s`, `max_pull_s` 를 주면 넘을 때 실패다. 올린 파일은 끝나면 지운다. 이전 버전과의 속도 비교처럼 기준값이 자료에 없는 판정은 하지 않고 측정값만 적는다 |
+  | `psu` | 전원공급기 전압을 `volts`(9.0~16.0)로 바꾸고 설정값·측정값을 되읽는다. spec 맨 위에 `"allow_psu": true` 가 있어야 한다. 출력 ON/OFF 와 전류 제한은 못 바꾼다. `{"do": "psu", "restore": true}` 는 TC 중간에 처음 전압으로 되돌린다. TC 가 끝나면(실패해도) 실행기가 처음 전압으로 되돌리고, 꺼졌던 장비의 adb 가 다시 붙을 때까지 240초 기다린다. events.jsonl 에 `before`/`after`(설정 V, 측정 V, 전류 A)가 남는다 |
 
-- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle` 이 안 되면 "미실행", `wait`·`absent`·`shell`·`tmpfile`·`ishell`·`push_pull` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
+- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle`·`psu` 가 안 되면 "미실행", `wait`·`absent`·`shell`·`tmpfile`·`ishell`·`push_pull` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
 - 실행 폴더: `C:\qa-bench\log\<XVD302_XT|XVD302_VZ>\<시각>\`
   - `syslog.log`: 수집한 기기 syslog. **근거의 줄 번호는 이 파일의 줄 번호**다. `#### ` 로 시작하는 줄은 실행기가 넣은 표시(TC 시작·끝, reboot 보냄, 로그 파일 바뀜, 셸 명령과 출력)다.
   - `events.jsonl`: 스텝마다 한 줄(결과, 맞은 줄 번호, 셸 출력, 설정 백업·원복 md5).
@@ -155,6 +158,7 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
 - 적용된 설정 값은 로그의 `name(<키>), value(<값>)` 줄로 볼 수 있다(NET_ 계열 키에서 확인).
 - 종료 직전 줄은 재부팅 뒤 기기의 보관본(`/mnt/user0/syslog/*.gz`)에서 이어 읽는다. 못 읽으면 `#### 로그 파일 바뀜 ... (앞 파일의 나머지를 보관본에서 읽지 못함)` 이 찍힌다. 그 표시가 있으면 종료 구간의 "없음" 판정을 하지 않는다(확인 필요).
 - **CH1 은 두 장비가 같이 물려 있다.** `acc_cycle` 을 하면 대상이 아닌 장비도 같이 꺼졌다 켜진다. 꼭 필요한 TC 에만 쓴다. 2026-12-14 실측에서 xt 는 `SHUTDOWN(POWER LOSS)`, vz 는 `SHUTDOWN(ACC OFF, KEY UNLOCK)` 로 찍혔다(같은 채널인데 다르게 찍힌 이유는 확인하지 않았다). ACC 만 끊고 전원을 유지하는 동작(Guard)은 할 수 없다.
+- **전원공급기는 xvd302_xt, xvd302_vz, IX3000, KP2 가 같이 쓴다.** `psu` 로 전압을 내리면 네 장비가 다 같이 내려간다. 전압이 판정에 꼭 필요한 TC 에만 쓰고, 한 TC 안에서 내렸다가 끝낸다(TC 를 넘겨 낮은 전압으로 두지 않는다). IX3000 검증1 이 돌고 있으면 `wait_s`(기본 300초)까지 기다렸다가 "미실행" 이 된다. 이때는 TC 를 "미실행" 으로 적고 이유를 남긴다(다시 시도하려고 IX3000 쪽 프로세스나 잠금을 건드리지 않는다). 전압을 내린 동안 장비가 꺼지거나 adb 가 끊길 수 있다. 그 구간의 판정은 `wait`·`absent` 로 syslog 줄을 보고 한다(`shell` 은 adb 가 끊기면 실행 오류가 된다). 전압을 내려 본 실측이 아직 없다(2026-12-21). 처음 쓰는 TC 는 몇 V 에서 어떤 줄이 찍혔는지를 그대로 적는다. `psu_set` 을 직접 부르거나 CoTerm 의 PSU 주소를 실행기 밖에서 호출하지 않는다.
 - 넣지 않는 설정: 소리 관련 키(0 만), 네트워크·서버·계정 키(WIFI, APN, PASS, SERVER, URL, SSID, IP, PORT, DRID, VEHICLE 이 들어간 키). 실행기가 거부한다.
 - 설정 원복이 실패하면 실행기가 백업(`/mnt/user0/setting.ini.bench_bak`)을 남기고 남은 TC 를 돌리지 않는다. 그때는 멈추고 summary 에 그대로 적는다. 백업이 남아 있으면 다음 실행도 시작하지 않는다.
 - 끝난 뒤 `bench_fwswap.py check <장비>` 로 설정 폴더가 백업 때와 같은지 본다(CRX 계열과 같다).
