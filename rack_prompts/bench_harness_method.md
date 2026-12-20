@@ -38,7 +38,7 @@ m.CASES["V01"] = m.rows_for("V01", "<TC 설명>", [m.A("HARD_REBOOT"), m.C(1, "R
 m.build(r"C:\qa-bench\spec\<일감>.xlsx", ["V01"])
 ```
 
-- 스텝 함수: `S("KEY=VAL")` 설정(없으면 추가), `A("HARD_REBOOT")` 셸 재부팅, `A("ACC_CYCLE")` ACC 끊었다 넣기, `C(번호, "문자열", 초)` 로그 기다리기, `N(번호, "문자열")` 나오면 안 되는 문자열, `SC(번호, "셸 명령", "기대 정규식")` 셸 명령 출력 남기기(ordered="Y" 에서만).
+- 스텝 함수: `S("KEY=VAL")` 설정(없으면 추가), `A("HARD_REBOOT")` 셸 재부팅, `A("ACC_CYCLE")` ACC 끊었다 넣기, `A("COLD_BOOT")` 콜드부트(ix3000 만. ACC 를 끊고 종료를 기다린 뒤 VCC 도 10초 끊었다 넣는다), `C(번호, "문자열", 초)` 로그 기다리기, `N(번호, "문자열")` 나오면 안 되는 문자열, `SC(번호, "셸 명령", "기대 정규식")` 셸 명령 출력 남기기(ordered="Y" 에서만).
 - 설정을 바꾸는 TC 는 `m.setting_case(...)` 를 쓴다(설정 → 재부팅 → 준비 줄 → 덤프). BSD 가 아닌 TC 는 준비 줄을 그 기능의 줄로 바꿔서 직접 rows_for 로 만든다.
 - **한 TC 에 설정은 30개 이하.** 소리 관련 키(SOUND, SPEAKER, VOLUME, BEEP, BUZZ)는 0 말고 넣지 않는다.
 - 키는 영문·숫자·`_` 만, 값에 작은따옴표·줄바꿈은 안 된다.
@@ -81,7 +81,7 @@ $env:PYTHONIOENCODING='utf-8'
 
 IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 점검용 TC 3개(셸 재부팅, ACC 사이클, 설정 한 개 변경·원복)가 통과했다. 그 밖의 동작은 해 본 적이 없다.
 
-- 콘솔과 릴레이는 첫 번째 CoTerm(`C:\Users\psj\Desktop\CoTerm_test_psj`, HTTP 8767)이 쥐고 있다. 콘솔 COM10, 전원 탭 COM11, ACC 는 CH4("IX3000 ACC"). CH5(VCC)와 다른 채널은 건드리지 않는다.
+- 콘솔과 릴레이는 첫 번째 CoTerm(`C:\Users\psj\Desktop\CoTerm_test_psj`, HTTP 8767)이 쥐고 있다. 콘솔 COM10, 전원 탭 COM11, ACC 는 CH4("IX3000 ACC"), VCC 는 CH5("IX3000 VCC"). CH5 는 `A("COLD_BOOT")` 만 건드린다(2026-12-21 사용자 지시로 추가). 그 밖의 채널은 건드리지 않는다. `pdu_set` 을 직접 부르지 않는다. 콜드부트가 조건인 IX3000 TC(전원을 완전히 뺐다 넣은 뒤의 동작, RTC·설정 유지 등)는 직접 시험으로 넘기지 말고 `COLD_BOOT` 로 한다. 재부팅만 필요하면 `HARD_REBOOT` 나 `ACC_CYCLE` 을 쓴다. 다른 장비(crx3212, trx3208, vmc8pro)에는 `COLD_BOOT` 가 없다(쓰면 그 TC 는 실행 오류).
 - 실행 명령은 같다. `--only ix3000`, spec 의 product 는 `"IX"`.
 - 로그 문구가 다르다. spec 에 CRX 문구를 쓰면 안 나온다.
 
