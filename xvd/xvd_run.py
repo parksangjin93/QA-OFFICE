@@ -3,6 +3,8 @@
 
   python xvd_run.py state <장비>                 읽기만: 버전, setting.ini md5, 지금 syslog 파일
   python xvd_run.py run   <장비> <spec.json>     TC 를 차례로 실행하고 실행 폴더에 로그와 결과를 남긴다
+  python xvd_run.py psu_state                    읽기만: PSU 설정·측정값, 잠금 파일
+  python xvd_run.py psu_recover                  앞 실행이 죽어서 전압이 내려간 채 남았으면 잠금에 적힌 처음 전압으로 되돌린다
 
 장비: xvd302_xt (adb 0013605), xvd302_vz (adb 0014441)
 
@@ -21,6 +23,10 @@ spec.json
                                                          명령 없이 adb shell 을 열어 프롬프트를 읽고, send 를 한 줄씩 보낸 뒤 exit
       {"do": "push_pull", "size_mib": 32, "remote_dir": "/tmp", "max_push_s": 60, "max_pull_s": 60}
                                                          PC 에서 만든 시험 파일을 올렸다 받아 해시를 대조하고, 올린 파일을 지움
+      {"do": "psu", "volts": 11.5, "wait_s": 300}        전원공급기(PSU) 전압을 바꾼다(9.0~16.0V). spec 맨 위에 "allow_psu": true 가 있어야 한다.
+                                                         이 PSU 는 XVD302 두 대와 IX3000, KP2 가 같이 쓴다. IX3000 검증1 이 돌고 있으면 wait_s 까지 기다렸다가 안 되면 미실행.
+                                                         출력 ON/OFF 와 전류 제한은 건드리지 않는다. TC 가 끝나면(실패해도) 처음 전압으로 되돌리고 되읽어 확인한다
+      {"do": "psu", "restore": true}                     TC 중간에 처음 전압으로 되돌린다
   ]}]}
 
 실행 폴더: C:\\qa-bench\\log\\<XVD302_XT|XVD302_VZ>\\<시각>\\
@@ -31,8 +37,10 @@ spec.json
 로그는 기기의 /mnt/user0/syslog_<부팅 시각> 파일을 adb 로 따라 읽는다. 재부팅하면 파일이 바뀌고, 앞 파일은
 /mnt/user0/syslog/ 에 gz 로 들어간다(종료 직전 줄은 거기서 이어 읽는다. 못 읽으면 표시 줄을 남긴다).
 """
+import ctypes
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -55,6 +63,14 @@ BOOT_DONE = r"\(LogWriter:\d+\) BOOT"
 PDU_URL = "http://127.0.0.1:8767/mcp/PDU"
 ACC_CH, ACC_ALIAS = 1, "OBD PRO"       # 2026-12-11 사용자: XVD-302 ACC 는 CH1 만 쓴다. CoTerm 별칭이 바뀌면 여기도 바꾼다
 # 넣지 않는 설정: 소리(0 만 허용), 네트워크·서버·계정(시험 환경을 깨거나 FW 를 받을 길이 없어질 수 있다)
+PSU_URL = "http://127.0.0.1:8767/mcp/PSU"   # XVD302 두 대 + IX3000 + KP2 가 같이 쓰는 전원공급기
+PSU_MODEL = "SPE6103"
+PSU_MIN, PSU_MAX = 9.0, 16.0                 # 스텝이 넣을 수 있는 전압 범위
+PSU_HOME = (12.0, 15.0)                      # 시작할 때 설정 전압이 이 안이 아니면(사람이 다른 시험 중) 건드리지 않는다
+PSU_LOCK = Path(r"C:\qa-bench\log\psu_8767.lock")     # 전압을 바꿔 둔 동안 있는 파일. verify_trigger 가 IX3000 검증1 을 시작하기 전에 본다
+PSU_MATE_LOCKS = {"ix3000": Path(r"\\fs2\TEAM_ds1\FW팀\박상진\검토함\status\verify_trigger_v1_D.lock")}
+PSU_MATE_MAX_MIN = 420                       # 이보다 오래된 검증1 잠금은 죽은 것으로 본다
+
 RE_SOUND = re.compile(r"SOUND|SPEAKER|VOLUME|BEEP|BUZZ", re.I)
 RE_FORBID = re.compile(r"WIFI|APN|PASS|SERVER|URL|SSID|_IP$|PORT$|DRID|VEHICLE", re.I)
 RE_KEY = re.compile(r"^[A-Za-z0-9_]+$")
@@ -230,8 +246,8 @@ class Collector(threading.Thread):
         self.fh.close()
 
 
-def pdu(name, args=None):
-    req = urllib.request.Request(PDU_URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+def pdu(name, args=None, url=None):
+    req = urllib.request.Request(url or PDU_URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                                       "params": {"name": name, "arguments": args or {}}}).encode(),
                                  {"Content-Type": "application/json"})
     d = json.loads(urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "replace"), strict=False)
@@ -252,6 +268,74 @@ def acc_set(on):
     raise RuntimeError(f"CH{ACC_CH} 가 {'ON' if on else 'OFF'} 로 바뀌지 않음")
 
 
+def psu_sample():
+    """PSU 의 지금 상태. 연결이 안 돼 있거나 응답이 없으면 예외."""
+    st = json.loads(pdu("power_status", url=PSU_URL), strict=False)
+    sm = st.get("sample") or {}
+    if not (st.get("connected") and sm.get("ok")):
+        raise RuntimeError("PSU 가 연결돼 있지 않거나 응답이 없음")
+    return {"model": st.get("model"), "vset": sm.get("vset"), "v": sm.get("v"), "i": sm.get("i"), "iset": sm.get("iset"),
+            "out": sm.get("out"), "mode": sm.get("mode"), "t": sm.get("t")}
+
+
+def psu_apply(volts):
+    """전압만 바꾸고, 설정값과 측정값이 따라올 때까지(최대 10초) 되읽는다. (됐는지, 마지막 상태)"""
+    pdu("psu_set", {"voltage": float(volts)}, url=PSU_URL)
+    sm, end = {}, time.time() + 10
+    while time.time() < end:
+        time.sleep(1.2)
+        sm = psu_sample()
+        if abs(float(sm["vset"]) - volts) < 0.06 and abs(float(sm["v"]) - volts) < 0.3 and sm["out"]:
+            return True, sm
+    return False, sm
+
+
+def pid_alive(pid):
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259                                             # STILL_ACTIVE
+
+
+def psu_lock_read():
+    try:
+        return json.loads(PSU_LOCK.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def psu_mate_busy():
+    """같은 PSU 를 쓰는 다른 장비의 검증1 이 돌고 있으면 그 장비 이름들."""
+    busy = []
+    for dev, lock in PSU_MATE_LOCKS.items():
+        try:
+            if (time.time() - lock.stat().st_mtime) / 60 < PSU_MATE_MAX_MIN:
+                busy.append(dev)
+        except OSError:
+            pass
+    return busy
+
+
+def psu_recover():
+    """잠금이 남아 있는데 잡은 프로세스가 죽었으면 잠금에 적힌 처음 전압으로 되돌린다. 돌려준 글은 한 줄 설명."""
+    cur = psu_lock_read()
+    if cur is None:
+        return "잠금 없음"
+    if pid_alive(cur.get("pid", 0)):
+        return f"잠금을 잡은 실행이 살아 있음(pid {cur.get('pid')}, {cur.get('dut')}) -> 건드리지 않음"
+    home = float(cur["home"])
+    if not PSU_HOME[0] <= home <= PSU_HOME[1]:
+        return f"잠금에 적힌 처음 전압 {home}V 가 이상함 -> 건드리지 않음(사람이 확인)"
+    ok, sm = psu_apply(home)
+    if ok:
+        PSU_LOCK.unlink()
+        return f"죽은 실행(pid {cur.get('pid')})이 남긴 전압을 {home}V 로 되돌림(측정 {sm['v']}V). 잠금을 지움"
+    return f"{home}V 로 되돌리지 못함(지금 설정 {sm.get('vset')}V, 측정 {sm.get('v')}V). 잠금을 남겨 둠"
+
+
 class Runner:
     def __init__(self, name, spec_path):
         self.name = name
@@ -264,6 +348,7 @@ class Runner:
         self.results = []
         self.backed_up = None       # {"md5": ..., "sd": bool}
         self.ws = None              # 가짜 서버가 떠 있으면 {"proc", "log", "stop"}
+        self.psu_home = None        # psu 스텝이 전압을 바꿨으면 처음 설정 전압
 
     def event(self, **kw):
         kw["at"] = time.strftime("%H:%M:%S")
@@ -598,6 +683,59 @@ class Runner:
                     f.unlink()
         return ok, note, rec
 
+    # ---- 전원공급기
+    def psu(self, st):
+        if not self.spec.get("allow_psu"):
+            return False, "spec 에 allow_psu 가 없음(PSU 는 XVD302 두 대와 IX3000, KP2 가 같이 쓴다)", {}
+        if st.get("restore"):
+            if self.psu_home is None:
+                return True, "바꾼 적이 없어서 그대로 둠", {}
+            ok, sm = self.psu_back()
+            return ok, "" if ok else "처음 전압으로 되돌리지 못함", {"after": sm}
+        volts = round(float(st["volts"]), 2)
+        if not PSU_MIN <= volts <= PSU_MAX:
+            return False, f"전압 {volts}V 는 허용 범위({PSU_MIN}~{PSU_MAX}V) 밖", {}
+        before = psu_sample()
+        rec = {"volts": volts, "before": before}
+        if self.psu_home is None:
+            if before["model"] != PSU_MODEL or not before["out"] or before["mode"] != "cv":
+                return False, f"PSU 상태가 예상과 다름(모델 {before['model']}, 출력 {before['out']}, 모드 {before['mode']}) -> 건드리지 않음", rec
+            if not PSU_HOME[0] <= float(before["vset"]) <= PSU_HOME[1]:
+                return False, f"시작 설정 전압이 {before['vset']}V (기대 {PSU_HOME[0]}~{PSU_HOME[1]}V). 사람이 쓰는 중일 수 있어 건드리지 않음", rec
+            # 잠금을 먼저 만들고 나서 다른 장비를 본다(verify_trigger 는 반대로 자기 잠금을 잡은 뒤 이 파일을 본다. 그래야 틈이 없다)
+            try:
+                fd = os.open(PSU_LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except OSError:
+                return False, f"PSU 잠금이 이미 있음: {psu_lock_read()}", rec
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "dut": self.name, "home": before["vset"], "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                           "run": str(self.dir)}, f, ensure_ascii=False)
+            end = time.time() + float(st.get("wait_s", 300))
+            busy = psu_mate_busy()
+            while busy and time.time() < end:
+                time.sleep(10)
+                busy = psu_mate_busy()
+            if busy:
+                PSU_LOCK.unlink()
+                return False, "같은 PSU 를 쓰는 장비의 검증1 이 도는 중: " + ", ".join(busy), rec
+            self.psu_home = float(before["vset"])
+        ok, after = psu_apply(volts)
+        rec["after"] = after
+        return ok, "" if ok else f"전압이 {volts}V 로 따라오지 않음", rec
+
+    def psu_back(self):
+        """처음 전압으로 되돌리고 잠금을 지운다. 못 되돌리면 잠금을 남겨 둔다(다른 장비 검증이 시작하지 않게)."""
+        ok, sm = psu_apply(self.psu_home)
+        self.event(kind="psu_restore", ok=ok, home=self.psu_home, after=sm)
+        self.col.mark(f"PSU 원복 {self.psu_home}V: {'OK' if ok else 'NG'} (설정 {sm.get('vset')}V, 측정 {sm.get('v')}V)")
+        if ok:
+            self.psu_home = None
+            try:
+                PSU_LOCK.unlink()
+            except OSError:
+                pass
+        return ok, sm
+
     def run_case(self, case):
         cid = case["id"]
         base = self.col.count()         # wait/absent 가 보는 시작 줄(마지막 재부팅이 있으면 그 뒤로 옮긴다)
@@ -661,6 +799,10 @@ class Runner:
                         {k: v for k, v in more.items() if k not in ("transcript", "output")}, ensure_ascii=False)[:600])
                     for ln in str(more.get("transcript") or "").split("\n")[:200]:
                         self.col.mark("  | " + ln)
+                elif do == "psu":
+                    ok, note, more = self.psu(st)
+                    rec.update(more)
+                    self.col.mark(f"TC {cid} 스텝 {no} psu: " + json.dumps(more, ensure_ascii=False)[:600])
                 elif do == "fake_ws":
                     ok, note = self.ws_start(cid, st.get("opts"))
                     changed = changed or bool(self.backed_up)
@@ -695,16 +837,28 @@ class Runner:
             steps.append(rec)
             say(f"  {cid} 스텝 {no} {do}: {'OK' if ok else 'NG ' + note}")
             if not ok:
-                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "fake_ws") else "실패"
+                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "fake_ws", "psu") else "실패"
                 break
         self.ws_stop()                  # 가짜 서버를 내리고 adb reverse 를 푼다(설정 원복은 아래에서)
         restore_note = ""
+        if self.psu_home is not None:   # 전압부터 되돌린다(설정 원복의 재부팅은 정상 전압에서 해야 한다)
+            home = self.psu_home
+            if self.psu_back()[0]:
+                end = time.time() + 240     # 전압이 낮아 꺼졌던 장비가 다시 올라와 adb 가 붙을 때까지
+                while not self.adb.alive() and time.time() < end:
+                    time.sleep(5)
+                restore_note = f"PSU {home}V 원복 확인, adb " + ("연결됨. " if self.adb.alive() else "가 240초 안에 안 붙음. ")
+                if not self.adb.alive():
+                    outcome = "확인 필요"
+            else:
+                restore_note = f"PSU 원복 실패(처음 {home}V). 잠금 {PSU_LOCK} 을 남겨 둠. "
+                outcome = "확인 필요"
         if self.backed_up:
             if self.setting_restore():
                 _, hit = self.reboot()
-                restore_note = "설정 원복 md5 일치, 재부팅 " + ("완료" if hit else "뒤 부팅 완료 줄 없음")
+                restore_note += "설정 원복 md5 일치, 재부팅 " + ("완료" if hit else "뒤 부팅 완료 줄 없음")
             else:
-                restore_note = f"설정 원복 실패. 백업 {BAK} 을 남겨 둠"
+                restore_note += f"설정 원복 실패. 백업 {BAK} 을 남겨 둠"
                 outcome = "확인 필요"
         self.col.mark(f"TC {cid} 끝: {outcome}")
         self.event(kind="tc_done", tc=cid, outcome=outcome, restore=restore_note, line=self.col.count())
@@ -716,6 +870,12 @@ class Runner:
             raise SystemExit(f"{self.name} adb 연결 없음")
         if self.adb.sh(f"ls {BAK}", 20)[0] == 0:
             raise SystemExit(f"앞 실행의 설정 백업 {BAK} 이 남아 있음 -> 시작하지 않음(사람이 확인)")
+        if self.spec.get("allow_psu"):
+            left = psu_recover()
+            if left != "잠금 없음":
+                say("PSU: " + left)
+            if PSU_LOCK.exists():
+                raise SystemExit(f"PSU 잠금 {PSU_LOCK} 이 남아 있음 -> 시작하지 않음")
         pre = {"version": self.version(), "md5": self.md5(INI)}
         say(f"{self.name} 시작: 버전 {pre['version']}, setting.ini {pre['md5']}, 실행 폴더 {self.dir}")
         self.event(kind="run_start", dut=self.name, **pre)
@@ -726,10 +886,15 @@ class Runner:
         try:
             for case in self.spec["cases"]:
                 if not self.run_case(case):
-                    say("설정 원복 실패 -> 남은 TC 를 돌리지 않음")
+                    say("원복 실패 -> 남은 TC 를 돌리지 않음")
                     break
         finally:
             self.ws_stop()
+            if self.psu_home is not None:       # TC 도중에 끊겨도 전압은 되돌린다
+                try:
+                    self.psu_back()
+                except Exception as e:          # noqa: BLE001
+                    say(f"PSU 원복 중 오류: {e}")
             time.sleep(3)
             post = {"version": self.version(), "md5": self.md5(INI)}
             self.event(kind="run_end", **post)
@@ -764,6 +929,12 @@ def cmd_state(name):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] == "psu_state":
+        print(json.dumps({"psu": psu_sample(), "lock": psu_lock_read(), "mate_busy": psu_mate_busy()}, ensure_ascii=False, indent=1))
+        raise SystemExit(0)
+    if len(sys.argv) == 2 and sys.argv[1] == "psu_recover":
+        print(psu_recover())
+        raise SystemExit(0)
     if len(sys.argv) < 3 or sys.argv[2] not in DUTS:
         raise SystemExit(__doc__)
     if sys.argv[1] == "state":
