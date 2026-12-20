@@ -148,7 +148,8 @@
 |---|---|---|---|
 | 재부팅 (명령) | 할 수 있음 | 실행기 `reboot` (adb 셸에서 sync 후 reboot) | 정상 종료 경로가 아님. 부팅 완료까지 약 40초 |
 | 재부팅 (전원 차단 후 재인가) | 할 수 있음 | 실행기 `acc_cycle` (릴레이 CH1) | 두 대가 한 채널이라 같이 꺼졌다 켜짐. xt 는 POWER LOSS, vz 는 ACC OFF 로 찍힘. 20초 차단만 해 봄 |
-| ACC 만 끊고 전원 유지 (Guard, 주기 기상) | 할 수 없음 | - | 릴레이를 CH1 하나만 쓰기로 함 |
+| ACC OFF 상태 만들기 (전원 유지, Guard 진입과 복귀) | 할 수 있음 | 실행기 `psu` 로 12.0V 까지 내림 → `ACC Remove`, `Active mode -> Guard mode`. `{"do": "psu", "restore": true}` 로 14.0V 복귀 → `ACC Detect!!`, `Guard mode -> Active mode` | 전원 타입 OBDPRO(전압으로 ACC 를 판단)라서 되는 방법. 2026-12-21 두 대에서 확인. Guard 에서 adb 는 유지됨. 내린 뒤 `ACC Remove` 까지 xt 는 몇 초, vz 는 40초 가까이 걸렸다 → `wait` 는 90초 이상 준다. 같은 전원공급기의 다른 장비도 같이 ACC OFF 가 된다 |
+| Guard 에서 오래 두기 (10분 뒤 Low Power, 주기 기상) | 해 본 적 없음 | - | Guard 2~3분까지만 해 봄. Low Power 로 가면 adb·복귀가 어떻게 되는지 모름 → 직접 시험 |
 | 부팅 로그 수집 | 할 수 있음 | 기기 syslog 파일을 adb 로 따라 읽음 | syslogd 가 뜬 뒤부터만. 부트로더·초기 커널 로그는 안 잡힘 |
 | 실행 중 로그 수집 | 할 수 있음 | 기기 syslog 를 adb 로 수집. 나오는지(`wait`) / 안 나오는지(`absent`) 판정 | 종료 직전 줄은 보관본에서 이어 읽는데, 못 읽을 때가 있음(표시가 남음) |
 | 실행 중 셸 명령 실행과 출력 확인 | 할 수 있음 | 실행기 `shell` (adb 셸) | 짧은 명령만 해 봄. 작은따옴표·큰따옴표가 많이 섞인 명령은 확인 안 됨 |
