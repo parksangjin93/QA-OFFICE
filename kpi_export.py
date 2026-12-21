@@ -178,6 +178,22 @@ def regress():
     return out
 
 
+TCMAP = os.environ.get("QA_RACK_TCMAP") or os.path.join(os.path.dirname(RACK_RESULTS), "rack_tc_map.json")
+# 랙에 장비가 없는 제품(2026-12-21 랙 세션이 알려 줌). 유출 결함 중 이 제품들은 랙 TC 로는 반영할 수 없다.
+NO_RACK_PRODUCTS = ["IX3000", "KP2", "TX2100", "CF6000"]
+
+
+def tcmap():
+    """랙 정기 시트의 TC ↔ 일감 번호 표(rack_tc_map.json). 랙에서 mk_tcmap.py 를 돌려야 바뀐다. 없으면 None."""
+    d = load_json(TCMAP)
+    if not isinstance(d, dict) or not isinstance(d.get("cases"), list):
+        return None
+    keep = ("id", "harness", "product", "name", "source", "kind", "blocked", "blockedBy", "fwCond", "issues")
+    return {"builtAt": d.get("builtAt"),
+            "sheets": [{k: (str(v)[:12] if k == "specSha256" else v) for k, v in sh.items()} for sh in d.get("sheets") or []],
+            "cases": [{k: c.get(k) for k in keep} for c in d["cases"] if isinstance(c, dict)]}
+
+
 def rack():
     """랙 실행 결과(<장비>_<시각>.json)를 모은다. 폴더가 없거나 비어 있으면 빈 값."""
     runs, cases = [], {}
@@ -195,8 +211,8 @@ def rack():
         runs.append({"at": d.get("at"), "dut": d.get("dut"), "product": d.get("product"), "fw": d.get("fw"), "spec": d.get("spec"), "counts": counts})
         for c in d["cases"]:
             cid = str(c.get("id") or "")
-            if not cid.startswith("J") or c.get("outcome") not in ("passed", "failed"):
-                continue                          # 회귀 시트에서 온 TC 만 TC 별로 본다
+            if not cid or c.get("outcome") not in ("passed", "failed"):
+                continue                          # 건너뛴 TC 는 세지 않는다(정기 시트 TC 도 TC 별로 본다, 2026-12-21)
             x = cases.setdefault(cid, {"runs": 0, "passed": 0})
             x["runs"] += 1
             x["passed"] += c.get("outcome") == "passed"
@@ -216,6 +232,7 @@ def main():
             HOLIDAYS.update(str(x) for x in days)
     rows = lead(Jira())
     data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(), "rack": rack(),
+            "rackMap": tcmap(), "noRackProducts": NO_RACK_PRODUCTS,
             "work": {"start": WORK_START, "end": WORK_END, "holidays": len(HOLIDAYS)}}
     # 숫자가 그대로면 파일을 다시 쓰지 않는다. 만든 시각만 바뀌어 매번 대시보드에 다시 올라가는 것을 막는다.
     old = load_json(OUT, {}) or {}
@@ -228,6 +245,7 @@ def main():
         len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0, statistics.median(ws) if ws else 0))
     print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
     print("랙 실행 결과 %d건" % len(data["rack"]["runs"]))
+    print("랙 정기 시트 TC %s개" % (len(data["rackMap"]["cases"]) if data["rackMap"] else "표 없음"))
     print(OUT, os.path.getsize(OUT), "bytes")
     return 0
 
