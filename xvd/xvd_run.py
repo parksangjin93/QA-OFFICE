@@ -70,6 +70,10 @@ PSU_MIN, PSU_MAX = 9.0, 16.0                 # 스텝이 넣을 수 있는 전�
 PSU_HOME = (12.0, 15.0)                      # 시작할 때 설정 전압이 이 안이 아니면(사람이 다른 시험 중) 건드리지 않는다
 PSU_LOCK = Path(r"C:\qa-bench\log\psu_8767.lock")     # 전압을 바꿔 둔 동안 있는 파일. verify_trigger 가 IX3000 검증1 을 시작하기 전에 본다
 PSU_MATE_LOCKS = {"ix3000": Path(r"\\fs2\TEAM_ds1\FW팀\박상진\검토함\status\verify_trigger_v1_D.lock")}
+PSU_MIN_UPTIME_S = 120    # 부팅 뒤 이만큼 지나야 전압을 내린다
+PSU_MIN_LOW_S = 60        # 전압을 내린 뒤 이만큼 지나야 되돌린다
+# 2026-12-21 XVD302-759: 부팅 39초 만에 Guard 에 들어갔다가 13초 뒤 복귀하자 장비는 정상인데 adb 용 USB 만 죽었다
+# (커널 `UsbFfs-worker: page allocation failure` 뒤 `read descriptors` 반복). 그래서 두 대기를 둔다.
 PSU_MATE_MAX_MIN = 420                       # 이보다 오래된 검증1 잠금은 죽은 것으로 본다
 
 RE_SOUND = re.compile(r"SOUND|SPEAKER|VOLUME|BEEP|BUZZ", re.I)
@@ -351,6 +355,7 @@ class Runner:
         self.backed_up = None       # {"md5": ..., "sd": bool}
         self.ws = None              # 가짜 서버가 떠 있으면 {"proc", "log", "stop"}
         self.psu_home = None        # psu 스텝이 전압을 바꿨으면 처음 설정 전압
+        self.psu_low_at = None      # 전압을 처음 전압보다 내린 시각
 
     def event(self, **kw):
         kw["at"] = time.strftime("%H:%M:%S")
@@ -707,7 +712,10 @@ class Runner:
             if self.psu_home is None:
                 return True, "바꾼 적이 없어서 그대로 둠", {}
             ok, sm = self.psu_back()
-            return ok, "" if ok else "처음 전압으로 되돌리지 못함", {"after": sm}
+            if not ok:
+                return False, "처음 전압으로 되돌리지 못함", {"after": sm}
+            lost = self.psu_adb_check()
+            return (not lost), lost, {"after": sm, "adb_lost": bool(lost)}
         volts = round(float(st["volts"]), 2)
         if not PSU_MIN <= volts <= PSU_MAX:
             return False, f"전압 {volts}V 는 허용 범위({PSU_MIN}~{PSU_MAX}V) 밖", {}
@@ -735,12 +743,50 @@ class Runner:
                 PSU_LOCK.unlink()
                 return False, "같은 PSU 를 쓰는 장비의 검증1 이 도는 중: " + ", ".join(busy), rec
             self.psu_home = float(before["vset"])
+        if volts < self.psu_home - 0.5 and self.psu_low_at is None:
+            up = self.uptime()
+            if up is not None and up < PSU_MIN_UPTIME_S:
+                rec["waited_uptime_s"] = round(PSU_MIN_UPTIME_S - up)
+                self.col.mark(f"부팅 뒤 {up:.0f}초라 전압을 내리기 전에 {PSU_MIN_UPTIME_S - up:.0f}초 기다림")
+                time.sleep(PSU_MIN_UPTIME_S - up)
         ok, after = psu_apply(volts)
         rec["after"] = after
+        if ok and volts < self.psu_home - 0.5 and self.psu_low_at is None:
+            self.psu_low_at = time.time()
         return ok, "" if ok else f"전압이 {volts}V 로 따라오지 않음", rec
+
+    def uptime(self):
+        rc, out = self.adb.sh("cat /proc/uptime", 15)
+        try:
+            return float(out.split()[0]) if rc == 0 else None
+        except (ValueError, IndexError):
+            return None
+
+    def psu_adb_check(self, wait_s=90):
+        """전압을 되돌린 뒤 adb 가 살아 있는지 본다. 살아 있으면 "". 끊겼으면 설명(복구했으면 그 결과까지)."""
+        end = time.time() + wait_s
+        while time.time() < end:
+            if self.adb.alive():
+                return ""
+            time.sleep(5)
+        self.col.mark(f"PSU 복귀 뒤 {wait_s}초 동안 adb 가 안 붙음")
+        self.event(kind="adb_lost_after_psu")
+        if not self.spec.get("allow_acc"):
+            return f"전압 복귀 뒤 adb 끊김({wait_s}초). 장비가 멈춘 것인지 adb 용 USB 만 죽은 것인지는 이 로그로 알 수 없음. spec 에 allow_acc 가 없어 복구하지 않음"
+        _, hit = self.acc_cycle(25)
+        back = self.adb.alive()
+        self.event(kind="adb_recover", booted=bool(hit), adb=back)
+        return (f"전압 복귀 뒤 adb 끊김({wait_s}초). 장비가 멈춘 것인지 adb 용 USB 만 죽은 것인지는 이 로그로 알 수 없음. "
+                f"ACC 사이클(CH{ACC_CH}, 다른 장비도 같이 재부팅됨)로 복구: " + ("adb 다시 붙음" if back else "실패"))
 
     def psu_back(self):
         """처음 전압으로 되돌리고 잠금을 지운다. 못 되돌리면 잠금을 남겨 둔다(다른 장비 검증이 시작하지 않게)."""
+        if self.psu_low_at is not None:
+            left = PSU_MIN_LOW_S - (time.time() - self.psu_low_at)
+            if left > 0:
+                self.col.mark(f"전압을 내린 지 {PSU_MIN_LOW_S - left:.0f}초라 되돌리기 전에 {left:.0f}초 기다림")
+                time.sleep(left)
+            self.psu_low_at = None
         ok, sm = psu_apply(self.psu_home)
         self.event(kind="psu_restore", ok=ok, home=self.psu_home, after=sm)
         self.col.mark(f"PSU 원복 {self.psu_home}V: {'OK' if ok else 'NG'} (설정 {sm.get('vset')}V, 측정 {sm.get('v')}V)")
@@ -854,17 +900,17 @@ class Runner:
             say(f"  {cid} 스텝 {no} {do}: {'OK' if ok else 'NG ' + note}")
             if not ok:
                 outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "fake_ws", "psu") else "실패"
+                if rec.get("adb_lost"):
+                    outcome = "확인 필요"      # 판정 스텝은 끝났을 수 있다. 장비 문제인지 adb 문제인지 사람이 본다
                 break
         self.ws_stop()                  # 가짜 서버를 내리고 adb reverse 를 푼다(설정 원복은 아래에서)
         restore_note = ""
         if self.psu_home is not None:   # 전압부터 되돌린다(설정 원복의 재부팅은 정상 전압에서 해야 한다)
             home = self.psu_home
             if self.psu_back()[0]:
-                end = time.time() + 240     # 전압이 낮아 꺼졌던 장비가 다시 올라와 adb 가 붙을 때까지
-                while not self.adb.alive() and time.time() < end:
-                    time.sleep(5)
-                restore_note = f"PSU {home}V 원복 확인, adb " + ("연결됨. " if self.adb.alive() else "가 240초 안에 안 붙음. ")
-                if not self.adb.alive():
+                lost = self.psu_adb_check(240)      # 전압이 낮아 꺼졌던 장비가 다시 올라와 adb 가 붙을 때까지
+                restore_note = f"PSU {home}V 원복 확인, " + ("adb 연결됨. " if not lost else lost + ". ")
+                if lost:
                     outcome = "확인 필요"
             else:
                 restore_note = f"PSU 원복 실패(처음 {home}V). 잠금 {PSU_LOCK} 을 남겨 둠. "
