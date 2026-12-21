@@ -151,6 +151,12 @@ def build(job, tcs, v1, v2):
     L.append("- 검증2: %s (%s). 장비는 건드리지 않고 로그로만 검토" % (str(j2.get("at") or "")[:16], v2.get("by", "")))
     L.append("- TC %d건: 장비에서 확인 %d · 다시 볼 것 %d · 미실행 %d · 직접 시험 %d" % (
         len(order), len(groups["확인됨"]), len(groups["문제"]), len(groups["미실행"]), len(groups["직접"])))
+    neg = [no for no in order if str(tcs.get(no, {}).get(COLS["kind"]) or "").startswith("경계값")]
+    if neg:
+        neg_ok = [no for no in neg if no in groups["확인됨"]]
+        L.append("- 예외값 TC(구분 경계값) %d건: %s · 그중 장비에서 확인 %d건" % (len(neg), ", ".join(neg), len(neg_ok)))
+    else:
+        L.append("- 예외값 TC(구분 경계값) 0건. tc.md 의 \"예외값 TC\" 구역에 없는 이유가 적혀 있는지 볼 것")
     L.append("")
     # 한눈에 보기: TC 마다 한 줄. 요점 칸은 검증 메모의 첫 문장을 그대로 옮긴다(새 판단을 만들지 않는다).
     L.append("## 한눈에 보기")
