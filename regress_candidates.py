@@ -33,11 +33,15 @@ def one_line(t):
 # ---------------------------------------------------------------- 검증1 이 돌린 스텝과 출력 읽기
 def read_xvd(run_dir):
     """XVD 실행기(xvd_run.py)의 events.jsonl -> {TC 번호: [스텝]}"""
-    out, cur = {}, None
+    out, cur, adds = {}, None, {}
     with open(os.path.join(run_dir, "events.jsonl"), encoding="utf-8") as f:
         for line in f:
             e = json.loads(line)
+            if e.get("kind") == "setting_add":
+                adds[e.get("key")] = e.get("after")      # 2026-12-21 앞의 실행은 스텝에 add 가 안 남아 이 줄로 되살린다
+                continue
             if e.get("kind") == "tc_start":
+                adds = {}
                 m = RE_TCNO.search(e.get("name") or "")
                 cur = "TC-%02d" % int(m.group(1)) if m else None
                 if cur:
@@ -48,9 +52,13 @@ def read_xvd(run_dir):
             elif e.get("kind") == "step" and cur:
                 s = {"do": e.get("do"), "ok": bool(e.get("ok"))}
                 for k in ("cmd", "expect", "output", "pattern", "text", "set", "opts", "ev", "match", "need", "timeout", "send", "prompt",
-                          "transcript", "path", "size_mib", "remote_dir"):
+                          "transcript", "path", "size_mib", "remote_dir", "add", "volts", "restore", "seconds"):
                     if e.get(k) not in (None, "", {}):
                         s[k] = e[k]
+                if s["do"] == "setting" and "add" not in s and adds:
+                    s["add"], adds = dict((k, v) for k, v in adds.items() if k in (s.get("set") or {})), {}
+                if s["do"] == "psu" and "volts" not in s:
+                    s["restore"] = True                  # 전압 값이 없는 psu 는 처음 전압으로 되돌린 스텝
                 out[cur]["steps"].append(s)
     return dict((k, v) for k, v in out.items() if v["outcome"] == "통과")
 
@@ -339,9 +347,13 @@ def build(job, cases, answer, v1):
                     row["matched"] = str(s.get("text") or "")[:120]
                     judging += 1
             else:
-                for k in ("action", "set", "opts", "ev", "match", "need", "value"):
+                for k in ("action", "set", "opts", "ev", "match", "need", "value", "add", "volts", "restore", "seconds"):
                     if s.get(k) not in (None, "", {}):
                         row[k] = s[k]
+                if do == "psu":
+                    res["flags"].append("전원 전압 변경(같은 전원공급기 장비도 같이 내려감)")
+                if s.get("add"):
+                    res["flags"].append("없는 설정 키 추가")
                 if do in ("setting", "SETTING"):
                     res["flags"].append("설정 변경")
                 if do in ("fake_ws", "ws_wait", "ws_absent"):
