@@ -194,9 +194,24 @@ def tcmap():
             "cases": [{k: c.get(k) for k in keep} for c in d["cases"] if isinstance(c, dict)]}
 
 
+def fw_rc(fw):
+    """장비가 찍은 버전 문자열을 RC 별로 묶을 수 있게 다듬는다: ';' 뒤(하드웨어 버전)와 'XVD-302_' 접두어를 뗀다."""
+    if not fw:
+        return None
+    v = str(fw).split(";")[0].strip()
+    return v[len("XVD-302_"):] if v.startswith("XVD-302_") else v
+
+
 def rack():
-    """랙 실행 결과(<장비>_<시각>.json)를 모은다. 폴더가 없거나 비어 있으면 빈 값."""
-    runs, cases = [], {}
+    """랙 실행 결과(<장비>_<시각>.json)를 모은다. 폴더가 없거나 비어 있으면 빈 값.
+
+    runs   파일 하나 = 장비 한 대의 실행
+    rounds 회차. 같은 하네스에서 시작 시각이 2분 안에 붙은 파일을 하나로 묶는다(회차 안은 2~5초, 회차 사이는 1시간 이상).
+           XVD-302 는 한 회차에 6대, CRX 계열은 4대가 같이 돌아서 파일 수로 세면 단위가 안 맞는다.
+    cases  TC 별: 회차 기준 통과 수. 한 회차에서 그 TC 를 돌린 장비가 하나라도 실패하면 그 회차는 실패로 센다.
+           infra(장비·환경 문제로 판정 못 함)와 skipped 는 통과·실패 어느 쪽으로도 세지 않는다.
+    """
+    files = []
     for path in sorted(glob.glob(os.path.join(RACK_RESULTS, "*.json"))):
         if os.path.basename(path) == "moved.json":
             continue
@@ -205,21 +220,63 @@ def rack():
             continue
         counts = {}
         for c in d["cases"]:
-            counts[c.get("outcome")] = counts.get(c.get("outcome"), 0) + 1
+            oc = c.get("outcome")
+            if oc == "skipped" and str(c.get("reason") or "").startswith("BLOCKED:"):
+                oc = "blocked"
+            counts[oc] = counts.get(oc, 0) + 1
         if not counts.get("passed") and not counts.get("failed"):
-            continue                              # 전부 건너뛴 실행은 세지 않는다
-        runs.append({"at": d.get("at"), "dut": d.get("dut"), "product": d.get("product"), "fw": d.get("fw"), "spec": d.get("spec"), "counts": counts})
-        for c in d["cases"]:
-            cid = str(c.get("id") or "")
-            if not cid or c.get("outcome") not in ("passed", "failed"):
-                continue                          # 건너뛴 TC 는 세지 않는다(정기 시트 TC 도 TC 별로 본다, 2026-12-21)
-            x = cases.setdefault(cid, {"runs": 0, "passed": 0})
-            x["runs"] += 1
-            x["passed"] += c.get("outcome") == "passed"
-            x["last"] = {"at": d.get("at"), "dut": d.get("dut"), "fw": d.get("fw"), "outcome": c.get("outcome"), "reason": str(c.get("reason") or "")[:200]}
-    runs.sort(key=lambda r: str(r.get("at") or ""))
+            continue                              # 전부 건너뛰었거나 판정을 하나도 못 한 실행은 세지 않는다
+        fam = "xvd" if "xvd" in str(d.get("harness") or "").lower() else "crx"
+        files.append({"at": d.get("at"), "ended": d.get("endedAt") is not None, "dut": d.get("dut"), "product": d.get("product"),
+                      "fw": d.get("fw"), "rc": fw_rc(d.get("fw")), "spec": d.get("spec"), "specSha": str(d.get("specSha256") or "")[:12],
+                      "group": d.get("group") or None, "fam": fam, "counts": counts, "_cases": d["cases"]})
+    files.sort(key=lambda r: (r["fam"], str(r.get("at") or "")))
+    rounds, cases = [], {}
+    for f in files:
+        try:
+            cur = datetime.fromisoformat(str(f["at"]))
+        except Exception:
+            cur = None
+        last = rounds[-1] if rounds else None
+        if not (last and last["fam"] == f["fam"] and cur and last["_t"] and abs((cur - last["_t"]).total_seconds()) <= 120):
+            last = {"at": f["at"], "fam": f["fam"], "duts": [], "rcs": [], "counts": {}, "_t": cur, "_tc": {}}
+            rounds.append(last)
+        last["_t"] = cur or last["_t"]
+        last["duts"].append(f["dut"])
+        if f["rc"] and "%s %s" % (f["product"], f["rc"]) not in last["rcs"]:
+            last["rcs"].append("%s %s" % (f["product"], f["rc"]))
+        for k, v in f["counts"].items():
+            last["counts"][k] = last["counts"].get(k, 0) + v
+        for c in f["_cases"]:
+            cid, oc = str(c.get("id") or ""), c.get("outcome")
+            if not cid or oc not in ("passed", "failed", "infra"):
+                continue
+            x = cases.setdefault(cid, {"rounds": 0, "passed": 0, "infra": 0, "duts": []})
+            if f["dut"] not in x["duts"]:
+                x["duts"].append(f["dut"])
+            if oc == "infra":
+                x["infra"] += 1
+                continue
+            r = last["_tc"].setdefault(cid, {"fail": False})
+            if oc == "failed":
+                r["fail"] = True
+                x["lastFail"] = {"at": f["at"], "dut": f["dut"], "fw": f["fw"], "reason": str(c.get("reason") or "")[:300]}
+            x["last"] = {"at": f["at"], "dut": f["dut"], "fw": f["fw"], "outcome": oc}
+    for r in rounds:
+        for cid, v in r.pop("_tc").items():
+            cases[cid]["rounds"] += 1
+            cases[cid]["passed"] += not v["fail"]
+        r.pop("_t")
+    for x in cases.values():
+        x["duts"] = len(x["duts"])
+    rounds.sort(key=lambda r: str(r.get("at") or ""))
+    runs = [{k: v for k, v in f.items() if not k.startswith("_")} for f in sorted(files, key=lambda r: str(r.get("at") or ""))]
+    latest = {}
+    for f in runs:
+        if f["spec"]:
+            latest[f["spec"]] = f["specSha"]          # 시각 순이라 마지막 값이 가장 최근 실행의 시트 해시
     moved = load_json(os.path.join(RACK_RESULTS, "moved.json"), {}) or {}
-    return {"runs": runs, "cases": cases, "moved": moved if isinstance(moved, dict) else {}}
+    return {"runs": runs, "rounds": rounds, "cases": cases, "specSha": latest, "moved": moved if isinstance(moved, dict) else {}}
 
 
 def main():
@@ -244,7 +301,7 @@ def main():
     print("넘긴 구간 %d건 (일감 %d개), 중앙값 %.1f시간 (근무 시간 기준 %.1f시간)" % (
         len(rows), len(set(r["key"] for r in rows)), statistics.median(hs) if hs else 0, statistics.median(ws) if ws else 0))
     print("회귀 시트 %d개, TC %d개" % (len(data["regress"]), sum(len(f["cases"]) for f in data["regress"])))
-    print("랙 실행 결과 %d건" % len(data["rack"]["runs"]))
+    print("랙 실행 결과 %d건, 회차 %d개" % (len(data["rack"]["runs"]), len(data["rack"]["rounds"])))
     print("랙 정기 시트 TC %s개" % (len(data["rackMap"]["cases"]) if data["rackMap"] else "표 없음"))
     print(OUT, os.path.getsize(OUT), "bytes")
     return 0
