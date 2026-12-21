@@ -632,7 +632,8 @@ def act_regress_approve(body):
         os.makedirs(os.path.dirname(store), exist_ok=True)
         write_atomic(store, json.dumps({
             "issueKey": job.get("issueKey"), "jobId": jid, "sha": job.get("sha"), "branch": job.get("branch"),
-            "device": (job.get("verify1") or {}).get("device"), "harness": picked[0].get("harness"), "approvedAt": at,
+            "device": (job.get("verify1") or {}).get("device"), "fw": (job.get("verify1") or {}).get("fw"),
+            "harness": picked[0].get("harness"), "approvedAt": at,
             "cases": [{"no": x["no"], "name": x.get("name"), "purpose": x.get("purpose"), "flags": x.get("flags") or [],
                        "steps": x.get("steps") or []} for x in picked]}, ensure_ascii=False, indent=2) + "\n")
     elif os.path.isfile(store):
