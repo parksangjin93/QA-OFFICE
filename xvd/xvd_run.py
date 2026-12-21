@@ -11,6 +11,7 @@
 spec.json
   {"cases": [{"id": "V01", "name": "설명", "steps": [
       {"do": "setting", "set": {"KEY": "VAL"}},          설정 변경(있는 키만). 뒤에 reboot 를 따로 둔다. TC 끝에 자동 원복 + 재부팅
+      {"do": "setting", "set": {"NEWKEY": "VAL"}, "add": {"NEWKEY": "OLDKEY"}}   파일에 없는 NEWKEY 를 기존 키 OLDKEY 다음 줄에 넣는다. 원복하면 사라진다
       {"do": "reboot"},                                  adb 셸에서 sync 후 reboot, 부팅 완료((LogWriter) BOOT)까지 기다림
       {"do": "acc_cycle", "off_s": 20},                  릴레이 CH1 로 ACC 를 끊었다 넣음(두 장비가 같은 채널). spec 맨 위에 "allow_acc": true 가 있어야 한다
       {"do": "wait", "pattern": "정규식", "timeout": 120},  마지막 재부팅(없으면 TC 시작) 뒤 로그에 나올 때까지 기다림
@@ -500,7 +501,13 @@ class Runner:
         return start, hit
 
     # ---- 설정
-    def setting_apply(self, kv, allow_ws=False):
+    def setting_apply(self, kv, allow_ws=False, add=()):
+        """add: {새 키: 그 뒤에 끼워 넣을 기존 키} (2026-12-21). 파일에 없는 키를, 코드에서 바로 앞에 있는 기존 키의 다음 줄에
+        넣는다(setting.ini 는 [섹션]이 있어 끝에 붙이면 엉뚱한 섹션에 들어간다). 그 밖의 키는 지금처럼 있는 것만 바꾼다."""
+        add = dict(add or {})
+        for a, after in add.items():
+            if a not in kv or not RE_KEY.match(str(after)) or RE_FORBID.search(str(after)):
+                return False, f"add 형식이 안 맞음: {a} (set 에 있는 키: 뒤에 넣을 기존 키)"
         for k, v in kv.items():
             if not RE_KEY.match(k) or "\n" in str(v) or "'" in str(v) or "|" in str(v):
                 return False, f"키·값 형식이 안 맞음: {k}"
@@ -523,6 +530,14 @@ class Runner:
         for k, v in kv.items():
             for f in files:
                 rc, out = self.adb.sh(f"grep -c '^{k}=' {f}", 20)
+                if out.strip() == "0" and k in add:
+                    after = add[k]
+                    if self.adb.sh(f"grep -c '^{after}=' {f}", 20)[1].strip() != "1":
+                        return False, f"{f} 에 기준 키 {after} 가 1개가 아니라 {k} 를 넣지 않음"
+                    cr = self.adb.sh(f"grep '^{after}=' {f} | od -An -c | grep -c '\\\\r'", 20)[1].strip() not in ("0", "")
+                    self.adb.sh(f"sed -i '/^{after}=/a {k}={v}" + ("\\r" if cr else "") + f"' {f} && sync", 30)
+                    self.event(kind="setting_add", key=k, after=after, file=f)
+                    rc, out = self.adb.sh(f"grep -c '^{k}=' {f}", 20)
                 if out.strip() != "1":
                     return False, f"{f} 에 {k} 가 {out.strip() or '?'}개 (1개여야 함)"
             for f in files:
@@ -748,7 +763,7 @@ class Runner:
             ok, note = True, ""
             try:
                 if do == "setting":
-                    ok, note = self.setting_apply(st["set"])
+                    ok, note = self.setting_apply(st["set"], add=st.get("add"))
                     changed = changed or bool(self.backed_up)
                     rec["set"] = st["set"]
                 elif do == "reboot":
