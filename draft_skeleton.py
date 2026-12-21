@@ -89,6 +89,37 @@ def cell(text):
     return one_line(text).replace("|", "\\|") or " "
 
 
+RE_ACTUAL = re.compile(r"\[((?:\\.|[^\]\\])+)\]\s*(\d+)\s*줄|`([^`]{1,200})`|(?<![A-Za-z0-9가-힣])'([^']{1,200})'(?![A-Za-z0-9가-힣])")
+
+
+RE_BOILER = re.compile(r"\(LogWriter:?\d*\) BOOT$|FW_VERSION|RecorderFWVersion|^수집 시작|^버전: 시작|^VERSION=|^[A-Z][a-z]{2} +\d+ [\d:]{8}$|^로그 파일 바뀜|^reboot 보냄|^#### |^cat /version$")
+
+
+def actual_from_evidence(ev, limit=400):
+    """검증1 근거 글에서 실제로 나온 것만 뽑는다: '[문자열] N줄' 과 `인용한 로그 줄`. 경로·줄 번호·설명은 뺀다.
+    글자를 새로 만들지 않는다. 검증1 이 actual 을 직접 적은 결과(2026-12-21 부터)에는 쓰지 않는다."""
+    out, seen = [], set()
+    for m in RE_ACTUAL.finditer(str(ev or "")):
+        if m.group(1):
+            item = "`%s` %s줄" % (re.sub(r"\\([^A-Za-z0-9])", r"\1", m.group(1)), m.group(2))
+        else:
+            q = (m.group(3) or m.group(4)).strip()
+            if re.match(r"^([A-Za-z]:|\\\\|/)\S*$", q):
+                continue        # 경로나 명령만 있는 인용
+            if RE_BOILER.search(q):
+                continue        # 부팅 완료·버전 줄처럼 어느 TC 에나 붙는 줄
+            q = re.sub(r"^\([A-Za-z_]+:\d+\) ", "", q)       # (media_server:1772) 같은 프로세스 번호
+            item = "`%s`" % q
+        if item in seen:
+            continue
+        seen.add(item)
+        if sum(len(x) + 3 for x in out) + len(item) > limit:
+            out.append("…")
+            break
+        out.append(item)
+    return " · ".join(out)
+
+
 def build(job, tcs, v1, v2):
     c1 = dict((c["no"], c) for c in v1.get("cases", []))
     c2 = dict((c["no"], c) for c in v2.get("cases", []))
@@ -124,8 +155,8 @@ def build(job, tcs, v1, v2):
     # 한눈에 보기: TC 마다 한 줄. 요점 칸은 검증 메모의 첫 문장을 그대로 옮긴다(새 판단을 만들지 않는다).
     L.append("## 한눈에 보기")
     L.append("")
-    L.append("| 번호 | 구분 | 분류 | 검증1 | 검증2 | 요점 | 직접 시험 결과 |")
-    L.append("|---|---|---|---|---|---|---|")
+    L.append("| 번호 | 구분 | 분류 | 검증1 | 검증2 | 요점 | 실제 나온 값 | 직접 시험 결과 |")
+    L.append("|---|---|---|---|---|---|---|---|")
     label = {"확인됨": "장비 확인", "문제": "다시 볼 것", "미실행": "검증1 못 돌림", "직접": "직접 시험"}
     where = dict((no, g) for g, nos in groups.items() for no in nos)
     for no in order:
@@ -148,9 +179,13 @@ def build(job, tcs, v1, v2):
         if len(first) > 110 and not pt:
             first = first[:110].rstrip() + "…"
         result = "(장비 확인)" if g == "확인됨" else ""
-        L.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+        # 실제 나온 값: 검증1 이 적은 actual 을 그대로. 없는 옛 결과는 근거 글에서 인용한 줄과 줄 수만 뽑는다.
+        actual = ""
+        if a.get("outcome") in ("통과", "실패", "확인 필요"):
+            actual = one_line(a.get("actual")) or actual_from_evidence(a.get("evidence"))
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
             no, cell(tcs.get(no, {}).get(COLS["kind"])), label[g], cell(a.get("outcome") or "-"),
-            cell(b.get("outcome") or "-"), cell(first), result))
+            cell(b.get("outcome") or "-"), cell(first), cell(actual), result))
     L.append("")
     L.append("TC 별 근거와 메모는 아래에 있습니다.")
     L.append("")

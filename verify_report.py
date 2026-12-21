@@ -21,7 +21,7 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
       "fw": "1.3.0.RC11",                   시험한 펌웨어(검증1 은 필수)
       "summary": "한두 줄 요약",
       "cases": [
-        {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "note": ""}
+        {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "actual": "실제 나온 값(검증1 만)", "note": ""}
       ]
     }
   검증1 outcome: 통과 / 실패 / 확인 필요 / 미실행
@@ -179,6 +179,13 @@ def check(step, res, numbers, job, camera=()):
             errs.append("%s: %s 인데 evidence(로그 근거)가 없습니다" % (no, oc))
         if oc in NEED_NOTE and not str(c.get("note") or "").strip():
             errs.append("%s: %s 인데 note(이유)가 없습니다" % (no, oc))
+        if step == "verify1" and oc in ("통과", "실패", "확인 필요"):
+            # actual: 초안 뼈대 요약표의 '실제 나온 값' 칸(2026-12-21). 장비에서 실제로 본 줄·값만 짧게.
+            act = str(c.get("actual") or "").strip()
+            if not act:
+                errs.append("%s: %s 인데 actual(실제 나온 값)이 없습니다. 장비에서 본 줄·값·줄 수를 400자 이내로 적습니다" % (no, oc))
+            elif len(act) > 400:
+                errs.append("%s: actual 이 너무 깁니다(400자 넘음)" % no)
     if step == "verify2":
         # points: 초안 뼈대 요약표에 들어가는 TC 별 요점(2026-12-18). tc.md 의 모든 TC 에 하나씩.
         pts = res.get("points")
