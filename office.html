@@ -343,7 +343,7 @@ h1,h2{margin:0}
       pipe.appendChild(d);
     });
     renderJobs(data.jobs || []);
-    renderRegPending(data.jobs || []);
+    renderRegPending((data.jobs || []).concat(data.regressArchived || []));
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -529,14 +529,14 @@ h1,h2{margin:0}
       var f = document.createElement('span'); f.style.cssText = 'margin-left:8px;color:#b54708;font-weight:600';
       f.textContent = '아직 안 고른 일감 ' + fresh.length + '개 (' + sum(fresh) + '건): '; box.appendChild(f);
       fresh.forEach(function (j, i) {
-        var a = document.createElement('a'); a.textContent = (j.issueKey || j.id) + ' ' + regLeft(j) + '건'; a.href = '/regress?id=' + encodeURIComponent(j.id);
+        var a = document.createElement('a'); a.textContent = (j.issueKey || j.id) + (j.archived ? ' (보관)' : '') + ' ' + regLeft(j) + '건'; a.href = '/regress?id=' + encodeURIComponent(j.id);
         a.style.cssText = 'color:#b54708;margin-right:8px'; a.onclick = function (ev) { ev.preventDefault(); openSkeleton(j.id, j.issueKey || j.id, 'regress'); };
         box.appendChild(a);
       });
     }
     if (kept.length) {
       var k = document.createElement('span'); k.style.cssText = 'margin-left:8px;opacity:.7';
-      k.textContent = '고르고 남긴 것 ' + sum(kept) + '건 (' + kept.map(function (j) { return j.issueKey || j.id; }).join(', ') + ')'; box.appendChild(k);
+      k.textContent = '고르고 남긴 것 ' + sum(kept) + '건 (' + kept.map(function (j) { return (j.issueKey || j.id) + (j.archived ? ' (보관)' : ''); }).join(', ') + ')'; box.appendChild(k);
     }
   }
 
@@ -616,7 +616,7 @@ h1,h2{margin:0}
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
       if (j.regress) {
-        var rg = document.createElement('a'); rg.textContent = j.regress.approved ? '회귀 반영 ' + j.regress.approved + ' / 후보 ' + (j.regress['후보'] || 0) : '회귀 후보 ' + (j.regress['후보'] || 0); if (regLeft(j)) rg.textContent += ' · 승인 안 함 ' + regLeft(j); rg.href = '/regress?id=' + encodeURIComponent(j.id);
+        var rg = document.createElement('a'); rg.textContent = j.regress.approved ? '회귀 반영 ' + j.regress.approved + ' / 후보 ' + (j.regress['후보'] || 0) : '회귀 후보 ' + (j.regress['후보'] || 0); if (j.regress.by === '자동') rg.textContent += ' (자동)'; if (regLeft(j)) rg.textContent += ' · 승인 안 함 ' + regLeft(j); rg.href = '/regress?id=' + encodeURIComponent(j.id);
         rg.onclick = (function (id, key) { return function (ev) { ev.preventDefault(); openSkeleton(id, key, 'regress'); }; })(j.id, j.issueKey || j.id);
         rg.title = '검증을 통과한 TC 가운데 회귀 시험으로 쓸 수 있는 후보입니다. 아직 회귀 시트에는 들어가지 않았습니다.';
         rg.style.cssText = 'margin-left:8px;font-weight:400'; if (regLeft(j) && !j.regress.approved) { rg.style.color = '#b54708'; rg.style.fontWeight = '600'; } now.appendChild(rg);

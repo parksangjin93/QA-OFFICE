@@ -592,8 +592,48 @@ REGRESS_DIR = r"C:\qa-bench\regress"
 REGRESS_PY = r"C:\qa-bench\.venv\Scripts\python.exe"
 
 
+def _job_file(jid):
+    """작업 파일 경로. 현황판(queue)에 없으면 보관된 것(archive\\jobs)을 본다. 없으면 None."""
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid or ""):
+        return None
+    for sub in ("queue", os.path.join("archive", "jobs")):
+        p = os.path.join(BASE, sub, jid + ".json")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+_REG_ARCH = {"at": 0, "rows": []}
+
+
+def regress_archived():
+    """보관된 일감 가운데 승인 안 한 회귀 후보가 남은 것. 공유 폴더를 매번 읽지 않게 60초 동안 기억한다."""
+    if time.time() - _REG_ARCH["at"] < 60:
+        return _REG_ARCH["rows"]
+    rows, root = [], os.path.join(BASE, "archive", "jobs")
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            job = json.loads(read_text(os.path.join(root, n)))
+        except Exception:
+            continue
+        rg = job.get("regress") or {}
+        cand = (rg.get("counts") or {}).get("후보") or 0
+        if job.get("id") != n[:-5] or cand <= (rg.get("approved") or 0):
+            continue
+        rows.append({"id": job["id"], "issueKey": job.get("issueKey"), "archived": True,
+                     "regress": dict(rg.get("counts") or {}, approved=rg.get("approved"))})
+    _REG_ARCH.update(at=time.time(), rows=rows)
+    return rows
+
+
 def _regress_load(jid):
-    if not re.match(r"^[A-Za-z0-9._-]+$", jid) or not os.path.isfile(os.path.join(BASE, "queue", jid + ".json")):
+    if not _job_file(jid):
         raise Refused("그런 작업이 없습니다.")
     path = os.path.join(BASE, "work", jid, "regress_candidates.json")
     try:
@@ -610,11 +650,13 @@ def regress_view(jid):
 
 
 def act_regress_approve(body):
-    """현황판의 '회귀에 넣기'. 고른 후보만 승인 상태로 두고(나머지는 승인 해제) 회귀 시트를 다시 만든다."""
+    """현황판의 '회귀에 넣기'. 고른 후보만 승인 상태로 두고(나머지는 승인 해제) 회귀 시트를 다시 만든다.
+    검증2 뒤 자동 승인(verify_trigger, auto=true)도 이 길로 들어온다. 보관된 일감도 받는다."""
     jid = str(body.get("job") or "")
     path, d = _regress_load(jid)
     want = set(str(x) for x in body.get("cases") or [])
-    job_path = os.path.join(BASE, "queue", jid + ".json")
+    job_path = _job_file(jid)
+    auto = bool(body.get("auto"))
     job = json.loads(read_text(job_path))
     picked = []
     for x in d.get("items") or []:
@@ -641,9 +683,16 @@ def act_regress_approve(body):
     d["approvedAt"] = at if picked else None
     write_atomic(path, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
     job = json.loads(read_text(job_path))
-    job["regress"] = dict(job.get("regress") or {}, approved=len(picked), approvedAt=at if picked else None)
+    # decidedBy: 누가 마지막으로 골랐는지. 값이 있으면 Jira 완료 때 자동으로 다시 넣지 않는다.
+    job["regress"] = dict(job.get("regress") or {}, approved=len(picked), approvedAt=at if picked else None,
+                          approvedBy=("자동" if auto else "사용자") if picked else None, decidedBy="자동" if auto else "사용자", decidedAt=at)
     write_atomic(job_path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
-    audit("regress-approve", jid, ", ".join(x["no"] for x in picked) or "(전부 해제)")
+    _REG_ARCH["at"] = 0
+    audit("regress-approve-auto" if auto else "regress-approve", jid, ", ".join(x["no"] for x in picked) or ("(넣을 후보 없음)" if auto else "(전부 해제)"))
+    if auto:
+        # 현황판 갱신 중에 불리므로 시트 만들기(최대 3분)는 뒤에서 돌린다. 한 번에 하나만.
+        threading.Thread(target=_regress_publish_bg, args=(jid,), daemon=True).start()
+        return {"ok": True, "built": None, "message": "%d건을 회귀에 넣었습니다(자동)." % len(picked)}
     try:
         r = subprocess.run([REGRESS_PY, "-X", "utf8", os.path.join(REGRESS_DIR, "make_regress.py"), "--publish"], cwd=REGRESS_DIR,
                            capture_output=True, timeout=180, creationflags=0x08000000)
@@ -654,6 +703,36 @@ def act_regress_approve(body):
     head = "%d건을 회귀에 넣었습니다." % len(picked) if picked else "이 일감의 승인을 전부 해제했습니다."
     return {"ok": True, "built": built, "message": head + ("\n\n" if out else "") + out[-900:] +
             ("" if built else "\n\n회귀 시트를 다시 만들지 못했습니다. 승인 기록은 남아 있어 다음에 만들 때 들어갑니다.")}
+
+
+_REG_PUB_LOCK = threading.Lock()
+
+
+def _regress_publish_bg(jid):
+    with _REG_PUB_LOCK:
+        try:
+            r = subprocess.run([REGRESS_PY, "-X", "utf8", os.path.join(REGRESS_DIR, "make_regress.py"), "--publish"], cwd=REGRESS_DIR,
+                               capture_output=True, timeout=180, creationflags=0x08000000)
+            if r.returncode != 0:
+                audit("regress-publish-fail", jid, (r.stdout or b"").decode("utf-8", "replace").strip()[-300:])
+        except Exception as e:
+            audit("regress-publish-fail", jid, "%s: %s" % (type(e).__name__, e))
+
+
+def regress_auto(jid):
+    """Jira 에서 완료된 일감의 회귀 후보를 자동으로 넣는다(office_config.json 의 regress.auto). 일감마다 한 번만.
+    사람이 이미 골랐거나(decidedBy·approvedAt) 후보 파일이 없으면 건드리지 않는다. skipFlags 가 붙은 후보는 남긴다."""
+    conf = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("regress") or {}
+    if not conf.get("auto"):
+        return None
+    job = json.loads(read_text(_job_file(jid)))
+    rg = job.get("regress") or {}
+    if not (rg.get("counts") or {}).get("후보") or rg.get("decidedBy") or rg.get("approvedAt"):
+        return None
+    _, d = _regress_load(jid)
+    skip = set(conf.get("skipFlags") or [])
+    pick = [x["no"] for x in d.get("items") or [] if x.get("state") == "후보" and not set(x.get("flags") or []) & skip]
+    return act_regress_approve({"job": jid, "cases": pick, "auto": True})
 
 
 # ---- XVD 회귀 실행: 승인된 XVD 회귀 TC 를 회사 PC 장비에서 돌린다(C:\\qa-bench\\regress\\run_xvd_regress.py).
@@ -882,7 +961,8 @@ def _job_row(job):
             "steps": dict((k, steps.get(k)) for k in ("review", "tc", "verify1", "verify2")),
             "verify1": ver("verify1"), "verify2": ver("verify2"), "draft": draft, "now": now,
             "skeleton": bool(job.get("skeleton")),
-            "regress": dict((job.get("regress") or {}).get("counts") or {}, approved=(job.get("regress") or {}).get("approved"))
+            "regress": dict((job.get("regress") or {}).get("counts") or {}, approved=(job.get("regress") or {}).get("approved"),
+                            by=(job.get("regress") or {}).get("approvedBy"))
             if (job.get("regress") or {}).get("counts") else None}
 
 
@@ -1063,6 +1143,13 @@ def load_pipeline(out):
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
         # Jira 에서 완료된 일감은 현황판에서 자동으로 지운다(archive\\jobs 로 옮김). 실패·반박·확인 필요가 남았거나
         # 검증 요청·리뷰가 도는 중이면 남긴다. 그런 줄은 확인함을 누르거나 끝난 뒤 다음 갱신 때 지워진다.
+        if js.get("done") and r.get("regress"):
+            try:
+                if regress_auto(r["id"]):
+                    j2 = (json.loads(read_text(r["_path"])).get("regress") or {})
+                    r["regress"].update(approved=j2.get("approved"), by=j2.get("approvedBy"))
+            except Exception as e:
+                audit("regress-auto-fail", r.get("id") or "", "%s: %s" % (type(e).__name__, e))
         if js.get("done") and not bad and not r.get("_reviewing"):
             try:
                 _archive_job(r["_path"], json.loads(read_text(r["_path"])), "Jira 완료(%s) 자동 삭제" % js.get("status"))
@@ -1080,6 +1167,10 @@ def load_pipeline(out):
         pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
+    try:
+        out["regressArchived"] = regress_archived()
+    except Exception:
+        out["regressArchived"] = []
     try:
         out["xvdRegress"] = xvd_regress_info()
     except Exception:
@@ -2023,9 +2114,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Refused as e:
                     return self._send(404, {"ok": False, "message": str(e)})
             if url.path == "/regress":
-                # 회귀 후보 보기(읽기만). 작업 id 는 queue 에 있는 이름만 받는다.
+                # 회귀 후보 보기(읽기만). 작업 id 는 queue 나 archive\\jobs 에 있는 이름만 받는다.
                 jid = (parse_qs(url.query).get("id") or [""])[0]
-                if not jid or os.path.basename(jid) != jid or not os.path.isfile(os.path.join(BASE, "queue", jid + ".json")):
+                if not _job_file(jid):
                     return self._send(404, {"ok": False, "message": "그런 작업이 없습니다."})
                 text = read_text(os.path.join(BASE, "work", jid, "regress_candidates.md"), "")
                 if not text:

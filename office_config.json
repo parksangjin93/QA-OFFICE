@@ -443,5 +443,12 @@
         }
       ]
     }
-  ]
+  ],
+  "regress": {
+    "_comment": "auto: Jira 에서 완료된 일감의 회귀 후보를 자동으로 회귀에 넣는다. skipFlags 가 붙은 후보는 넣지 않고 남긴다.",
+    "auto": true,
+    "skipFlags": [
+      "수정 전에도 통과"
+    ]
+  }
 }
