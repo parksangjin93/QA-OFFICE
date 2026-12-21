@@ -64,7 +64,7 @@ cd C:\qa-bench\regress
 - 자동으로 들어온 행은 비고가 "자동 반영:" 으로 시작한다. 명령은 검증1 그대로이고 기대값만 바뀐 것이다.
 - 손으로 적은 같은 번호(J705_xx)가 있으면 자동 후보는 넣지 않는다. 설정을 바꾸는 TC(SETTING)는 아직 자동으로 넣지 않는다.
 - 내용이 그대로면 파일을 다시 쓰지 않는다. manifest 의 sha256 이 바뀌었을 때만 새로 받아 가면 된다.
-- XVD-302 후보는 `XVD_regress.json`(회사 PC 실행기용)으로 따로 나오고 랙으로는 올리지 않는다.
+- XVD-302 후보도 랙으로 올린다(2026-12-21 부터). 아래 "XVD-302" 절을 본다.
 
 ## 어느 펌웨어에서 돌려야 하나 (2026-12-19 추가)
 
@@ -81,3 +81,34 @@ cd C:\qa-bench\regress
   outcome 은 passed / failed / skipped / infra. reason 은 통과가 아닐 때만.
 - TC 가 전부 건너뛰어진 실행은 올리지 않는다.
 - 정기 시트로 옮긴 번호는 `results\moved.json` 에 `{"J705_04": "TC258"}` 꼴로 남긴다. 2026-12-19 기준 다음 번호는 TC258 이다.
+
+## XVD-302 (2026-12-21 추가)
+
+사용자 지시로 XVD-302 도 CRX 계열과 같은 길로 보낸다. 승인된 XVD-302 TC 가 생기면 이 폴더에 세 파일이 올라온다.
+
+| 파일 | 내용 |
+|---|---|
+| `XVD_regress.xlsx` | CRX_regress.xlsx 와 같은 열 구성의 시트. PRODUCT 는 `XVD`, TC_ID 는 `JX<일감 숫자>_<두 자리>` (예: JX759_04) |
+| `XVD_regress.manifest.json` | sha256, TC 목록, 일감, `needs`(수정 커밋·회사 PC 에서 통과한 장비와 펌웨어) |
+| `XVD_regress.json` | 같은 TC 의 회사 PC 실행기(xvd_run.py)용 원본 스텝. 시트로 옮기며 뜻이 애매할 때 참고용 |
+
+- 판정 스텝(CHECK, ABSENT, SHELL_CHECK)은 검증1 때의 명령·문자열 그대로다. CHECK·ABSENT 의 MATCH 는 `REGEX` 다(회사 PC 실행기가 정규식으로 본다).
+- **ACTION 값은 랙 하네스의 이름이 아니다.** 회사 PC 실행기의 스텝을 아래 이름으로 옮긴 것이라, 정기 시트에 넣을 때 랙 하네스의 ACTION 으로 바꿔야 한다.
+
+| ACTION 값 | 뜻 | 회사 PC 에서 한 방법 |
+|---|---|---|
+| `HARD_REBOOT` | 셸에서 sync 후 reboot, 부팅 완료까지 대기 | adb shell |
+| `SETTING:<키>=<값>` | setting.ini 의 있는 키 값을 바꿈. TC 끝에 원복 | 백업 → sed → (뒤에 HARD_REBOOT 가 따로 온다) → TC 끝에 md5 대조 원복 + 재부팅 |
+| `SETTING_ADD:<키>=<값>@<기준 키>` | setting.ini 에 없는 키를 `<기준 키>` 다음 줄에 넣음(있으면 값만 바꿈). TC 끝에 원복하면 사라짐 | 위와 같고, 줄을 끼워 넣음. 이번 일감의 FW 가 새로 읽는 키일 때만 쓴다 |
+| `ACC_OFF_KEEP_POWER` | 전원은 둔 채 ACC 만 끊음(Guard 진입) | 회사 PC 장비는 OBDPRO 전원이라 전원공급기를 11.5V 로 내려서 만든다. 부팅 120초 뒤에 내린다 |
+| `ACC_ON` | ACC 다시 넣음 | 14.0V 로 되돌림. 내린 지 60초 뒤에 되돌린다 |
+| `WAIT:<초>` | 그만큼 기다림 | sleep |
+
+- `ACC_OFF_KEEP_POWER` 는 랙에서는 릴레이로 ACC 선만 끊으면 된다. 다만 **ACC 를 끊었을 때 Guard 로 가는지 꺼지는지는 장비 설정(DELAYED_GUARD_MODE, GUARD_MODE_TIMEOUT 등)에 따른다.** 회사 PC 장비는 DELAYED_GUARD_MODE=0, GUARD_MODE_TIMEOUT=600 이었다. 랙 장비 설정이 다르면 `Active mode -> Guard mode` 줄에서 실패한다(FW 결함이 아니라 전제 차이).
+- 회사 PC 에서는 부팅 직후 Guard 에 들어갔다 13초 만에 나오면 adb 용 USB 가 죽은 일이 한 번 있었다(커널 `UsbFfs-worker: page allocation failure`). 그래서 위의 120초·60초 대기를 둔다. 랙에서도 같은 대기를 두는 것을 권한다.
+- 한 묶음(3대)이 ACC 채널을 같이 쓰므로 `ACC_OFF_KEEP_POWER` 가 들어간 TC 는 묶음 단위로 돈다.
+- `needs` 의 커밋이 없는 펌웨어에서는 실패하는 것이 맞다. 회사 PC 에서 통과한 펌웨어는 커밋 빌드 이름(예: ac4eed_261218)이라 랙의 RC 이름과 다르다. 그 커밋이 들어간 RC 가 올라온 뒤에 돌린다.
+- 가짜 서버가 필요한 TC(fake_ws)는 회사 PC 전용이라 이 시트에 넣지 않는다.
+- 결과는 지금처럼 `results\<장비>_<시각>.json` 의 `cases[].id` 에 `JX759_04` 같은 번호 그대로 올리면 대시보드의 "회귀에 넣은 완료 일감 TC" 표에 붙는다. 정기 시트로 옮기며 번호를 바꾸면 `results\moved.json` 에 `{"JX759_04": "XVD-043"}` 처럼 적는다.
+- ACTION 이름을 랙 하네스의 것으로 미리 맞춰서 내보내길 원하면, 랙 XVD 하네스가 받는 ACTION 값 목록을 알려 주면 회사 PC 쪽에서 바꿔서 낸다.
+

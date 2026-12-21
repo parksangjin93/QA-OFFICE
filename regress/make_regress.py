@@ -243,6 +243,84 @@ def build_xvd():
     return cases, skipped
 
 
+# ---- XVD-302 도 CRX 계열처럼 랙으로 내보낸다(2026-12-21 사용자 지시).
+# 랙의 xvd302-harness 는 회사 PC 실행기(xvd_run.py)와 다른 코드라, 판정 스텝(CHECK/ABSENT/SHELL_CHECK)은 그대로 옮기고
+# 자극(ACTION)은 아래 이름으로 적는다. 랙 세션이 정기 시트에 옮길 때 자기 하네스의 ACTION 이름으로 바꾼다(README 참고).
+XVD_SHEET = os.path.join(HERE, "XVD_regress.xlsx")
+XVD_MANIFEST = os.path.join(HERE, "XVD_regress.manifest.json")
+
+
+def xvd_rows(xvd_cases):
+    """회사 PC 실행기용 XVD TC 를 시트 행으로. (행들, 건너뛴 것 설명들)"""
+    rows, skipped = [], []
+    for c in xvd_cases:
+        steps, n, bad = [], 0, ""
+        for st in c["steps"]:
+            do = st["do"]
+            if do == "reboot":
+                steps.append(A("HARD_REBOOT"))
+            elif do == "setting":
+                add = st.get("add") or {}
+                for k, v in (st.get("set") or {}).items():
+                    steps.append(A("SETTING_ADD:%s=%s@%s" % (k, v, add[k]) if k in add else "SETTING:%s=%s" % (k, v)))
+            elif do == "psu":
+                steps.append(A("ACC_ON" if st.get("restore") else "ACC_OFF_KEEP_POWER"))
+            elif do == "sleep":
+                steps.append(A("WAIT:%d" % int(float(st.get("seconds") or 10))))
+            elif do == "shell":
+                n += 1
+                steps.append(SC(n, st["cmd"], st["expect"]))
+            elif do == "wait":
+                n += 1
+                steps.append(C(n, st["pattern"], int(st.get("timeout") or 120), match="REGEX"))
+            elif do == "absent":
+                n += 1
+                steps.append((n, "없어야 함: " + st["pattern"], "ABSENT", st["pattern"], None, "ACTION", "REGEX", "TC"))
+            else:
+                bad = "스텝 종류 %s 는 랙으로 못 옮김(회사 PC 전용)" % do
+                break
+        if bad or not steps:
+            skipped.append("%s: %s" % (c["id"], bad or "스텝 없음"))
+            continue
+        acts = sorted(set(str(x[3]).split(":")[0] for x in steps if x[2] == "ACTION"))
+        note = ("자동 반영(XVD-302): %s / 회사 PC %s 에서 검증1 통과, 검증2 동의 / 판정 스텝의 명령·기대값은 그때 그대로(기대값은 실제 출력으로 검산) / "
+                "ACTION 은 회사 PC 실행기 스텝을 옮긴 이름(%s)이라 랙 하네스의 이름으로 바꿔 넣어야 함 / CHECK·ABSENT 는 정규식" % (
+                    c["issue"], c.get("device"), ", ".join(acts) or "없음"))
+        new = case(c["issue"], int(c["id"].rsplit("_", 1)[1]), "XVD", safe_name(c["name"].split(" ", 1)[-1]),
+                   "[%s] %s" % (c["issue"], c.get("purpose") or ""), steps, note)
+        rows += new
+    return rows, skipped
+
+
+def publish_sheet(rows, sheet, man_path, needs):
+    """시트와 manifest 를 쓴다. 내용이 같으면 시트를 다시 쓰지 않는다. 돌려주는 값은 설명 한 줄."""
+    ids = sorted(set(r[1] for r in rows))
+    norm = lambda rr: [["" if c is None else str(c) for c in r] for r in rr]
+    try:
+        old = list(openpyxl.load_workbook(sheet, read_only=True)["SPEC"].iter_rows(values_only=True))[1:]
+    except Exception:                           # noqa: BLE001
+        old = None
+    try:
+        with open(man_path, encoding="utf-8") as f:
+            old_man = json.load(f)
+    except Exception:                           # noqa: BLE001
+        old_man = {}
+    if not rows and old is None:
+        return "XVD 시트: 승인된 TC 가 없어 만들지 않음"
+    if old is not None and norm(old) == norm(rows):
+        digest, built, msg = old_man.get("sha256") or hashlib.sha256(open(sheet, "rb").read()).hexdigest(), old_man.get("builtAt"), "변동 없음"
+    else:
+        build(sheet, rows)
+        digest, built, msg = hashlib.sha256(open(sheet, "rb").read()).hexdigest(), datetime.now().astimezone().replace(microsecond=0).isoformat(), "만듦"
+    manifest = {"file": os.path.basename(sheet), "sha256": digest, "builtAt": built, "cases": ids, "rows": len(rows),
+                "issues": sorted(set(r[15].split(",")[-1] for r in rows)), "needs": needs, "harness": "xvd302-harness",
+                "actions": "ACTION 값은 회사 PC 실행기 스텝 이름이다. README 의 'XVD-302' 절에 뜻이 있다."}
+    if manifest != old_man:
+        with open(man_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return "%s: %s (TC %d개, 행 %d개)" % (msg, sheet, len(ids), len(rows))
+
+
 def check(rows, quiet_base=False):
     """내보내기 전 검사. 문제 목록을 돌려준다."""
     errs = []
@@ -302,7 +380,9 @@ def main():
     extra, skipped = store_rows(set(r[1] for r in CASES))
     CASES.extend(extra)
     xvd, xskip = build_xvd()
-    errs = check(CASES)
+    xrows, xskip2 = xvd_rows(xvd)
+    xskip += xskip2
+    errs = check(CASES) + check(xrows, quiet_base=True)
     ids = sorted(set(r[1] for r in CASES))
     print("자동 반영: 하네스 TC %d개, XVD TC %d개" % (len(set(r[1] for r in extra)), len(xvd)))
     for m in skipped + xskip:
@@ -344,11 +424,16 @@ def main():
     if manifest != old_man:
         with open(man_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest, f, ensure_ascii=False, indent=2)
+    xneeds = {}
+    for st in load_store():
+        if st.get("harness") == "xvd":
+            xneeds.setdefault(st["issueKey"], {"commit": str(st.get("sha") or "")[:8], "verifiedOn": st.get("device"), "verifiedFw": st.get("fw")})
+    print(publish_sheet(xrows, XVD_SHEET, XVD_MANIFEST, xneeds))
     if "--publish" in sys.argv:
         # 내보내기 폴더와 다른 파일만 올린다(README·manifest 만 바뀐 경우에도 올라가게).
         os.makedirs(EXPORT, exist_ok=True)
         sent = []
-        for name in ("CRX_regress.xlsx", "CRX_regress.manifest.json", "README.md"):
+        for name in ("CRX_regress.xlsx", "CRX_regress.manifest.json", "XVD_regress.xlsx", "XVD_regress.manifest.json", "XVD_regress.json", "README.md"):
             src, dst = os.path.join(HERE, name), os.path.join(EXPORT, name)
             if not os.path.isfile(src):
                 continue
