@@ -1,7 +1,7 @@
 {
   "file": "XVD_regress.xlsx",
-  "sha256": "abe0cd007500ee78e0a66e0170102351a4e1b77ea5ade81802b6cc4d0fc9ee87",
-  "builtAt": "2026-12-21T17:38:01+09:00",
+  "sha256": "e45cb18de288be98f970d32b80902d5dff934c0103d4df896e57a46c8e1a37ef",
+  "builtAt": "2026-12-21T17:42:26+09:00",
   "cases": [
     "JX740_02",
     "JX740_03",

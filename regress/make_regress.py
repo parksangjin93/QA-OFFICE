@@ -255,6 +255,26 @@ XVD_INI = "/mnt/user0/config/setting.ini"     # 랙 하네스가 SD 쪽 사본�
 XVD_BOOT_SETTLE_S, XVD_ACC_OFF_S = 120, 60    # 부팅 뒤 이만큼 지나 ACC 를 끊고, 이만큼 끊어 둔다(회사 PC 실행기의 대기와 같다)
 
 
+def rack_pattern(pat):
+    r"""회사 PC 실행기의 로그 정규식을 랙 xvd302-harness 가 보는 줄에 맞춘다(2026-12-21 랙 세션).
+    - 랙은 판정 전에 (이름:숫자) 를 (이름) 으로 바꾼다 -> 패턴의 `:\d+` 를 있어도 없어도 되게 한다.
+    - `ACC Detect!!` 의 느낌표는 랙 로그에서 확인되지 않아 뺀다."""
+    pat = re.sub(r"(\\\([A-Za-z0-9_:]+?):\\d\+\\\)", r"\1(:\\d+)?\\)", pat)
+    return pat.replace("ACC Detect!!", "ACC Detect")
+
+
+def rack_prefix_grep(pat, absent):
+    """줄 맨 앞(날짜·호스트명·facility)에 기대는 패턴은 랙의 CHECK·ABSENT 로 못 본다(랙은 본문만 판정한다).
+    지금 부팅의 로그 파일에서 줄 수를 세는 SHELL_CHECK 로 바꾼다. 못 바꾸면 None."""
+    ere = pat
+    for a, b in (("\\d", "[0-9]"), ("\\S", "[^ ]"), ("\\s", "[[:space:]]"), ("\\w", "[A-Za-z0-9_]")):
+        ere = ere.replace(a, b)
+    if "'" in ere or re.search(r"\\[A-Za-z]", ere) or "(?" in ere:
+        return None
+    cmd = "grep -cE '%s' $(ls -t /mnt/user0/syslog_2* | head -1)" % ere     # 큰따옴표는 쓰지 않는다(랙은 큰따옴표가 섞인 명령을 따로 다룬다)
+    return cmd, ("^0$" if absent else "^[1-9][0-9]*$")
+
+
 def xvd_rows(xvd_cases):
     """회사 PC 실행기용 XVD TC 를 랙 xvd302-harness 의 시트 행으로. (행들, 건너뛴 것 설명들)
 
@@ -277,7 +297,7 @@ def xvd_rows(xvd_cases):
         def chk(st, first):
             return (n, st["pattern"], "CHECK", st["pattern"], int(st.get("timeout") or 120), "ACTION" if first else "PREV_STEP", "REGEX", None)
 
-        after_blink, dropped = 0, []
+        after_blink, dropped, as_grep = 0, [], []
         src = list(c["steps"])
         acts = [i for i, x in enumerate(src) if x["do"] in ("reboot", "setting", "psu")]
         last_act = acts[-1] if acts else -1
@@ -340,13 +360,21 @@ def xvd_rows(xvd_cases):
                     break
                 n += 1
                 steps.append(SC(n, st["cmd"], st["expect"]))
-            elif do == "wait":
+            elif do in ("wait", "absent"):
                 n += 1
-                steps.append(chk(st, after_blink == 0))
-                after_blink += 1
-            elif do == "absent":
-                n += 1
-                steps.append((n, "없어야 함: " + st["pattern"], "ABSENT", st["pattern"], None, "ACTION", "REGEX", "TC"))
+                if st["pattern"].startswith("^"):
+                    g = rack_prefix_grep(st["pattern"], do == "absent")
+                    if not g:
+                        bad = "줄 맨 앞(날짜·호스트명)에 기대는 패턴(%s)이라 랙으로 못 옮김" % st["pattern"][:40]
+                        break
+                    steps.append(SC(n, g[0], g[1], ("로그 파일에 없어야 함: " if do == "absent" else "로그 파일에 있어야 함: ") + st["pattern"]))
+                    as_grep.append(st["pattern"])
+                elif do == "wait":
+                    steps.append(chk(dict(st, pattern=rack_pattern(st["pattern"])), after_blink == 0))
+                    after_blink += 1
+                else:
+                    pt = rack_pattern(st["pattern"])
+                    steps.append((n, "없어야 함: " + pt, "ABSENT", pt, None, "ACTION", "REGEX", "TC"))
             else:
                 bad = "스텝 종류 %s 는 랙으로 못 옮김(회사 PC 전용)" % do
                 break
@@ -383,6 +411,8 @@ def xvd_rows(xvd_cases):
         note = ("자동 반영(XVD-302): %s / 회사 PC %s 에서 검증1 통과, 검증2 동의 / 판정 스텝의 명령·기대값은 그때 그대로(기대값은 실제 출력으로 검산) / "
                 "ACTION 은 랙 xvd302-harness 이름으로 옮김 / 랙은 ACTION 을 먼저 다 실행하므로 로그 CHECK 를 앞에, SHELL_CHECK 를 뒤에 둠"
                 % (c["issue"], c.get("device")))
+        if as_grep:
+            note += " / 줄 맨 앞(호스트명 등)을 보는 판정은 랙이 본문만 봐서, 지금 부팅의 로그 파일에서 세는 SHELL_CHECK 로 바꿈: " + ", ".join(as_grep)
         if dropped:
             note += " / 뺀 CHECK(마지막 ACTION 앞의 부팅 줄이라 랙에서 못 봄. REBOOT 가 BOOT 까지 기다림): " + ", ".join(dropped)
         if any(x[3].startswith("ACC_BLINK") for x in steps if x[2] == "ACTION"):
