@@ -277,7 +277,9 @@ def rack_prefix_grep(pat, absent):
         return None
     if not ere.startswith("^"):
         ere = ere.replace("(?:", "(")
-    cmd = "grep -cE '%s' $(ls -t /mnt/user0/syslog_2* | head -1)" % ere     # 큰따옴표는 쓰지 않는다(랙은 큰따옴표가 섞인 명령을 따로 다룬다)
+    # 장비는 syslog 가 5MB 를 넘으면 <이름>.0 으로 넘기고 새로 쓴다. 지금 부팅의 파일과 그 .0 을 같이 읽는다(2026-12-21 랙 세션).
+    # 큰따옴표는 쓰지 않는다(랙은 큰따옴표가 섞인 명령을 따로 다룬다).
+    cmd = "f=$(ls -t /mnt/user0/syslog_2* | grep -v '[.][0-9]*$' | head -1); cat $f.0 $f 2>/dev/null | grep -cE '%s'" % ere
     return cmd, ("^0$" if absent else "^[1-9][0-9]*$")
 
 
@@ -314,8 +316,15 @@ def xvd_rows(xvd_cases):
         # 검증1 때 같은 초에 찍힌 연속 wait 는 순서가 부팅마다 바뀔 수 있다(2026-12-21 랙: RECORD ON(SD)/(EMMC)).
         # 랙은 CHECK 를 순서대로 읽어서, 뒤의 줄이 먼저 나오면 지나쳐 버린다. 그런 묶음은 "둘 중 아무거나" 로 기다리고,
         # 각각 나왔는지는 로그 파일에서 세는 SHELL_CHECK 로 따로 본다.
+        # 묶는 것은 "마지막 ACTION 이 끝난 뒤에 나오는 줄" 끼리만이다. ACTION 도중에 찍힌 줄은 버퍼에 들어가 있고 랙은 CHECK 마다
+        # 버퍼를 처음부터 다시 훑으므로 순서가 판정에 영향을 주지 않는다(묶으면 두 CHECK 가 같은 줄 하나에 맞아 버린다).
+        # REBOOT 는 BOOT 줄에서, ACC_BLINK 는 ACC Detect 줄에서 끝난다.
+        act_end = acts[-1] if acts else -1
+        if act_end >= 0 and src[act_end]["do"] == "psu":
+            det = [i for i in range(act_end + 1, len(src)) if src[i]["do"] == "wait" and "ACC Detect" in src[i]["pattern"]]
+            act_end = det[0] if det else act_end
         group = {}
-        for i in range(len(src) - 1):
+        for i in range(max(act_end + 1, 0), len(src) - 1):
             a, b = src[i], src[i + 1]
             if a["do"] == b["do"] == "wait" and a.get("seen") and a.get("seen") == b.get("seen") \
                     and not a["pattern"].startswith("^") and not b["pattern"].startswith("^"):
