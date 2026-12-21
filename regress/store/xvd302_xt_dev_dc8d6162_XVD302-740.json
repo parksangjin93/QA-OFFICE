@@ -1,0 +1,208 @@
+{
+  "issueKey": "XVD302-740",
+  "jobId": "xvd302_xt_dev_dc8d6162_XVD302-740",
+  "sha": "dc8d61622a34638a65ca860d3456d0b12806633b",
+  "branch": "xvd302_xt_dev",
+  "device": "xvd302_xt",
+  "fw": "dc8d61_261217",
+  "harness": "xvd",
+  "approvedAt": "2026-12-21T17:37:11+09:00",
+  "cases": [
+    {
+      "no": "TC-02",
+      "name": "/etc/hosts 호스트명 항목",
+      "purpose": "/etc/hosts 의 127.0.1.1 이름이 xvd302 로 유지되고 구형 이름 qrbx210-rbx 가 되살아나지 않는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "cat /etc/hosts",
+          "expect": "(?m)^127\\.0\\.1\\.1[ \\t]+xvd302$",
+          "was": "",
+          "matched": "127.0.1.1 xvd302"
+        },
+        {
+          "i": 3,
+          "do": "shell",
+          "cmd": "grep -c xvd302 /etc/hosts",
+          "expect": "^1$",
+          "was": "",
+          "matched": "1"
+        },
+        {
+          "i": 4,
+          "do": "shell",
+          "cmd": "grep -c qrbx210-rbx /etc/hosts",
+          "expect": "^0$",
+          "was": "",
+          "matched": "0"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "grep -n -e xvd302 -e qrbx210-rbx /etc/hosts",
+          "expect": "^\\d+:127\\.0\\.1\\.1[ \\t]+xvd302$",
+          "was": "",
+          "matched": "9:127.0.1.1 xvd302"
+        }
+      ]
+    },
+    {
+      "no": "TC-03",
+      "name": "xvd302 이름 해석 ping",
+      "purpose": "xvd302 이름이 127.0.1.1 로 풀려 응답이 오는지(bad address 가 안 나는지) 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "ping -c 1 xvd302 2>&1",
+          "expect": "(?m)^64 bytes from 127\\.0\\.1\\.1: seq=0 ttl=\\d+ time=",
+          "was": "",
+          "matched": "64 bytes from 127.0.1.1: seq=0 ttl=64 time="
+        }
+      ]
+    },
+    {
+      "no": "TC-04",
+      "name": "호스트명 네 곳 일치",
+      "purpose": "hostname, uname -n, /etc/hostname, /etc/hosts 가 모두 xvd302 로 일치하는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "hostname",
+          "expect": "^xvd302$",
+          "was": "",
+          "matched": "xvd302"
+        },
+        {
+          "i": 3,
+          "do": "shell",
+          "cmd": "uname -n",
+          "expect": "^xvd302$",
+          "was": "",
+          "matched": "xvd302"
+        },
+        {
+          "i": 4,
+          "do": "shell",
+          "cmd": "cat /etc/hostname",
+          "expect": "^xvd302$",
+          "was": "",
+          "matched": "xvd302"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "cat /etc/hosts",
+          "expect": "(?m)^127\\.0\\.1\\.1[ \\t]+xvd302$",
+          "was": "",
+          "matched": "127.0.1.1 xvd302"
+        }
+      ]
+    },
+    {
+      "no": "TC-06",
+      "name": "재부팅 후 녹화 시작",
+      "purpose": "호스트명을 바꾼 뒤에도 부팅 후 SD/EMMC 녹화가 정상으로 시작되는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "i": 1,
+          "do": "reboot"
+        },
+        {
+          "i": 2,
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": null,
+          "matched": "Dec 18 06:37:11 xvd302 user.notice dr: (LogWriter:1627) FW_VERSION XVD-302_dc8d61_261217"
+        },
+        {
+          "i": 3,
+          "do": "wait",
+          "pattern": "NOW START RECORDING!!!!",
+          "timeout": null,
+          "matched": "Dec 18 06:37:12 xvd302 user.notice dr: (dr_app:1507) NOW START RECORDING!!!!"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "RECORD ON\\(SD\\)",
+          "timeout": null,
+          "matched": "Dec 18 06:37:20 xvd302 user.notice dr: (LogWriter:1627) RECORD ON(SD)"
+        },
+        {
+          "i": 5,
+          "do": "wait",
+          "pattern": "RECORD ON\\(EMMC\\)",
+          "timeout": null,
+          "matched": "Dec 18 06:37:20 xvd302 user.notice dr: (LogWriter:1627) RECORD ON(EMMC)"
+        },
+        {
+          "i": 7,
+          "do": "absent",
+          "pattern": "^\\S+ +\\d+ \\S+ qrbx210-rbx ",
+          "timeout": null
+        }
+      ]
+    },
+    {
+      "no": "TC-10",
+      "name": "가짜 WS 서버 접속·전송",
+      "purpose": "호스트명을 바꾼 뒤에도 설정한 NET_URL 로 웹소켓이 붙고 프레임을 보내는지 막는 시험",
+      "flags": [
+        "가짜 서버 필요(회사 PC 전용)"
+      ],
+      "steps": [
+        {
+          "i": 1,
+          "do": "fake_ws",
+          "opts": {
+            "ver": "7.1"
+          }
+        },
+        {
+          "i": 2,
+          "do": "reboot"
+        },
+        {
+          "i": 3,
+          "do": "shell",
+          "cmd": "grep '^NET_URL=' /mnt/user0/config/setting.ini",
+          "expect": "^NET_URL=ws://127\\.0\\.0\\.1:\\d+/dms7ws$",
+          "was": "",
+          "matched": "NET_URL=ws://127.0.0.1:18080/dms7ws"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected",
+          "timeout": null,
+          "matched": "Dec 18 06:39:12 xvd302 user.notice dr: (dms4:WS:2058) websocket to ws://127.0.0.1:18080/dms7ws is connected"
+        },
+        {
+          "i": 5,
+          "do": "ws_wait",
+          "ev": "handshake",
+          "match": {
+            "x_dms": "\\S"
+          },
+          "need": 1
+        },
+        {
+          "i": 6,
+          "do": "ws_wait",
+          "ev": "frame_rx",
+          "match": {
+            "op": "^binary$"
+          },
+          "need": 1
+        }
+      ]
+    }
+  ]
+}

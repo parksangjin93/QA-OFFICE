@@ -1,0 +1,494 @@
+{
+  "_설명": "승인된 XVD-302 회귀 후보(자동 생성). 회사 PC 의 xvd_run.py 로 돈다. 직접 고치지 않는다.",
+  "allow_psu": true,
+  "allow_acc": true,
+  "cases": [
+    {
+      "id": "JX759_03",
+      "name": "XVD302-759 G임계값 setting.ini 재부팅 유지",
+      "issue": "XVD302-759",
+      "device": "xvd302_xt",
+      "purpose": "GUARD_MODE_G_THRESHOLD 에 쓴 값이 재부팅 뒤 기본값으로 되돌아가거나 키가 중복 기록되는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가"
+      ],
+      "steps": [
+        {
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "100"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$"
+        },
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": 120
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$"
+        },
+        {
+          "do": "wait",
+          "pattern": "RecorderFWVersion",
+          "timeout": 120
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -c GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^1$"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$"
+        }
+      ]
+    },
+    {
+      "id": "JX759_04",
+      "name": "XVD302-759 임계값 100 Guard 진입 반영",
+      "issue": "XVD302-759",
+      "device": "xvd302_xt",
+      "purpose": "Guard 진입 시 anymotion 임계값이 설정값 대신 하드코딩값(47/60mg)으로 들어가는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "100"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$"
+        },
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": 120
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$"
+        },
+        {
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=100mg",
+          "timeout": 120
+        },
+        {
+          "do": "sleep",
+          "seconds": 10.0
+        },
+        {
+          "do": "absent",
+          "pattern": "threshold=47mg"
+        },
+        {
+          "do": "absent",
+          "pattern": "threshold=60mg"
+        },
+        {
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": 120
+        }
+      ]
+    },
+    {
+      "id": "JX759_05",
+      "name": "XVD302-759 임계값 40 경계값 반영",
+      "issue": "XVD302-759",
+      "device": "xvd302_xt",
+      "purpose": "낮은 임계값이 최소값으로 클램핑되거나 기본값으로 대체되는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "40"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=40$"
+        },
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": 120
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=40$"
+        },
+        {
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=40mg",
+          "timeout": 120
+        },
+        {
+          "do": "sleep",
+          "seconds": 10.0
+        },
+        {
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": 120
+        }
+      ]
+    },
+    {
+      "id": "JX759_11",
+      "name": "XVD302-759 임계값 150 ACC 반복 시 재적용",
+      "issue": "XVD302-759",
+      "device": "xvd302_xt",
+      "purpose": "Guard 진입·해제를 반복할 때 임계값이 기본값으로 떨어지는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "150"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=150$"
+        },
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": 120
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=150$"
+        },
+        {
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+          "timeout": 120
+        },
+        {
+          "do": "sleep",
+          "seconds": 10.0
+        },
+        {
+          "do": "absent",
+          "pattern": "threshold=47mg"
+        },
+        {
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": 120
+        }
+      ]
+    },
+    {
+      "id": "JX740_02",
+      "name": "XVD302-740 /etc/hosts 호스트명 항목",
+      "issue": "XVD302-740",
+      "device": "xvd302_xt",
+      "purpose": "/etc/hosts 의 127.0.1.1 이름이 xvd302 로 유지되고 구형 이름 qrbx210-rbx 가 되살아나지 않는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "do": "shell",
+          "cmd": "cat /etc/hosts",
+          "expect": "(?m)^127\\.0\\.1\\.1[ \\t]+xvd302$"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -c xvd302 /etc/hosts",
+          "expect": "^1$"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -c qrbx210-rbx /etc/hosts",
+          "expect": "^0$"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n -e xvd302 -e qrbx210-rbx /etc/hosts",
+          "expect": "^\\d+:127\\.0\\.1\\.1[ \\t]+xvd302$"
+        }
+      ]
+    },
+    {
+      "id": "JX740_03",
+      "name": "XVD302-740 xvd302 이름 해석 ping",
+      "issue": "XVD302-740",
+      "device": "xvd302_xt",
+      "purpose": "xvd302 이름이 127.0.1.1 로 풀려 응답이 오는지(bad address 가 안 나는지) 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "do": "shell",
+          "cmd": "ping -c 1 xvd302 2>&1",
+          "expect": "(?m)^64 bytes from 127\\.0\\.1\\.1: seq=0 ttl=\\d+ time="
+        }
+      ]
+    },
+    {
+      "id": "JX740_04",
+      "name": "XVD302-740 호스트명 네 곳 일치",
+      "issue": "XVD302-740",
+      "device": "xvd302_xt",
+      "purpose": "hostname, uname -n, /etc/hostname, /etc/hosts 가 모두 xvd302 로 일치하는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "do": "shell",
+          "cmd": "hostname",
+          "expect": "^xvd302$"
+        },
+        {
+          "do": "shell",
+          "cmd": "uname -n",
+          "expect": "^xvd302$"
+        },
+        {
+          "do": "shell",
+          "cmd": "cat /etc/hostname",
+          "expect": "^xvd302$"
+        },
+        {
+          "do": "shell",
+          "cmd": "cat /etc/hosts",
+          "expect": "(?m)^127\\.0\\.1\\.1[ \\t]+xvd302$"
+        }
+      ]
+    },
+    {
+      "id": "JX740_06",
+      "name": "XVD302-740 재부팅 후 녹화 시작",
+      "issue": "XVD302-740",
+      "device": "xvd302_xt",
+      "purpose": "호스트명을 바꾼 뒤에도 부팅 후 SD/EMMC 녹화가 정상으로 시작되는지 막는 시험",
+      "flags": [],
+      "steps": [
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "NOW START RECORDING!!!!",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "RECORD ON\\(SD\\)",
+          "timeout": 120
+        },
+        {
+          "do": "wait",
+          "pattern": "RECORD ON\\(EMMC\\)",
+          "timeout": 120
+        },
+        {
+          "do": "absent",
+          "pattern": "^\\S+ +\\d+ \\S+ qrbx210-rbx "
+        }
+      ]
+    },
+    {
+      "id": "JX740_10",
+      "name": "XVD302-740 가짜 WS 서버 접속·전송",
+      "issue": "XVD302-740",
+      "device": "xvd302_xt",
+      "purpose": "호스트명을 바꾼 뒤에도 설정한 NET_URL 로 웹소켓이 붙고 프레임을 보내는지 막는 시험",
+      "flags": [
+        "가짜 서버 필요(회사 PC 전용)"
+      ],
+      "steps": [
+        {
+          "do": "fake_ws",
+          "opts": {
+            "ver": "7.1"
+          }
+        },
+        {
+          "do": "reboot"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep '^NET_URL=' /mnt/user0/config/setting.ini",
+          "expect": "^NET_URL=ws://127\\.0\\.0\\.1:\\d+/dms7ws$"
+        },
+        {
+          "do": "wait",
+          "pattern": "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected",
+          "timeout": 120
+        },
+        {
+          "do": "ws_wait",
+          "ev": "handshake",
+          "match": {
+            "x_dms": "\\S"
+          },
+          "count": 1,
+          "timeout": 90
+        },
+        {
+          "do": "ws_wait",
+          "ev": "frame_rx",
+          "match": {
+            "op": "^binary$"
+          },
+          "count": 1,
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "id": "JX752_07",
+      "name": "XVD302-752 tp2855 라이브러리·camera_config 등록 확인",
+      "issue": "XVD302-752",
+      "device": "xvd302_xt",
+      "purpose": "tp2855 .so 심볼릭 링크 3종과 camera_config.xml 의 tp2855 단일 등록·imx307 선순위가 깨지는 회귀를 막는다",
+      "flags": [],
+      "steps": [
+        {
+          "do": "shell",
+          "cmd": "ls -l /usr/lib32/libmmcamera_tp2855.so /usr/lib32/libmmcamera_tp2855.so.0 /usr/lib32/libmmcamera_tp2855.so.0.0.0",
+          "expect": "(?m)\\A(?=[\\s\\S]*^lrwx.*/usr/lib32/libmmcamera_tp2855\\.so -> libmmcamera_tp2855\\.so\\.0\\.0\\.0$)(?=[\\s\\S]*^lrwx.*/usr/lib32/libmmcamera_tp2855\\.so\\.0 -> libmmcamera_tp2855\\.so\\.0\\.0\\.0$)(?=[\\s\\S]*^-rwx.*/usr/lib32/libmmcamera_tp2855\\.so\\.0\\.0\\.0$)"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -c '<SensorName>tp2855</SensorName>' /system/etc/camera/camera_config.xml",
+          "expect": "(?m)^1$"
+        },
+        {
+          "do": "shell",
+          "cmd": "grep -n '<SensorName>' /system/etc/camera/camera_config.xml",
+          "expect": "(?m)^\\d+:\\s*<SensorName>imx307</SensorName>$[\\s\\S]*^\\d+:\\s*<SensorName>tp2855</SensorName>$"
+        }
+      ]
+    }
+  ]
+}

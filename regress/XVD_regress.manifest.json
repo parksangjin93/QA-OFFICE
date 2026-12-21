@@ -1,0 +1,41 @@
+{
+  "file": "XVD_regress.xlsx",
+  "sha256": "abe0cd007500ee78e0a66e0170102351a4e1b77ea5ade81802b6cc4d0fc9ee87",
+  "builtAt": "2026-12-21T17:38:01+09:00",
+  "cases": [
+    "JX740_02",
+    "JX740_03",
+    "JX740_04",
+    "JX740_06",
+    "JX752_07",
+    "JX759_03",
+    "JX759_04",
+    "JX759_05",
+    "JX759_11"
+  ],
+  "rows": 57,
+  "issues": [
+    "XVD302-740",
+    "XVD302-752",
+    "XVD302-759"
+  ],
+  "needs": {
+    "XVD302-759": {
+      "commit": "ac4eed47",
+      "verifiedOn": "xvd302_xt",
+      "verifiedFw": "ac4eed_261218"
+    },
+    "XVD302-740": {
+      "commit": "dc8d6162",
+      "verifiedOn": "xvd302_xt",
+      "verifiedFw": "dc8d61_261217"
+    },
+    "XVD302-752": {
+      "commit": "dcff42eb",
+      "verifiedOn": "xvd302_xt",
+      "verifiedFw": "ac4eed_261218"
+    }
+  },
+  "harness": "xvd302-harness",
+  "actions": "ACTION 값은 랙 xvd302-harness 의 이름이다(SHELL, WAIT, REBOOT, ACC_BLINK). README 의 'XVD-302' 절 참고."
+}

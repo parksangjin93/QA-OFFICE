@@ -103,13 +103,19 @@ cd C:\qa-bench\regress
 | setting + add (없는 키) | `SHELL:grep -q '^<키>=' <파일> && sed -i 's/^<키>=.*/<키>=<값>/' <파일> \|\| sed -i '/^<기준 키>=/a <키>=<값>' <파일>` | 있으면 값만 바꾸고 없으면 기준 키 다음 줄에 넣는다. **랙 장비에서 아직 안 돌려 봤다**(비고에도 적힌다). 회사 PC 에서는 같은 sed 삽입으로 됐다 |
 | psu 로 전압을 내림 … psu restore | `WAIT:120` 다음 `ACC_BLINK:<초>` 한 스텝 | 끊어 두는 시간은 60초 + 그 구간에 있던 sleep. 그 구간과 그 뒤의 CHECK 는 ACC_BLINK 뒤로 모으고, 첫 CHECK 는 TIMEOUT_FROM=ACTION, 나머지는 PREV_STEP 로 적는다 |
 
+- **랙 하네스의 실행 순서에 맞춘 것(2026-12-21 랙 세션이 알려 줌).** 랙은 한 TC 의 ACTION 을 전부 먼저 실행하고, 마지막 ACTION 이 도는 동안과 그 뒤의 로그만 본다. 그래서:
+  - 시트의 행 순서를 ACTION → 로그 CHECK·ABSENT → SHELL_CHECK 로 낸다. 첫 CHECK 만 TIMEOUT_FROM=ACTION, 나머지 CHECK 는 PREV_STEP 이다.
+  - REBOOT 와 ACC_BLINK 가 같이 있는 TC 에서, 재부팅 뒤 부팅 완료를 기다리던 CHECK(`FW_VERSION`, `RecorderFWVersion`, `BOOT`)는 뺀다. 뺀 문자열은 그 TC 의 비고에 적힌다.
+  - 마지막 ACTION 앞에 부팅 줄이 아닌 로그 판정이 있는 TC 는 랙으로 옮기지 않는다(만들 때 "건너뜀" 으로 나온다. TC 를 나눠야 한다).
+  - 판정 사이의 기다림은 `SHELL_CHECK sleep N; echo WAITED::WAITED` 로 낸다(한 번에 30초까지). 이 경우에는 행 순서를 바꾸지 않는다.
+  - 같은 SHELL_CHECK 가 두 번 있으면 하나만 남긴다(적용 직후 되읽기와 재부팅 뒤 되읽기가 랙에서는 둘 다 재부팅 뒤에 돈다).
 - **옮기며 달라지는 점.** 회사 PC 실행기는 ACC 를 끊은 뒤 로그를 보고 나서 다시 넣지만, 랙은 ACC_BLINK 가 끝난 뒤에 로그를 본다. 그래서:
   - ACC 를 끊은 상태에서 하는 SHELL_CHECK 가 있는 TC 는 랙으로 옮기지 않는다(만들 때 "건너뜀" 으로 나오고 시트에 없다).
   - ABSENT 는 SCOPE=TC 로 나간다. 회사 PC 에서는 ACC 를 다시 넣기 전까지만 봤는데, 랙에서는 TC 전체를 보게 된다. 복귀 뒤에 그 문자열이 찍히는 FW 라면 랙에서만 실패할 수 있다.
   - ABSENT 바로 뒤의 CHECK 도 PREV_STEP 로 나간다. 하네스가 ABSENT 를 기준 스텝으로 못 쓰면 ACTION 으로 바꿔 넣는다.
 - ACC_BLINK 는 ACC 를 끊으면 Guard 로 가는 설정에서만 맞다. **ACC 를 끊었을 때 Guard 로 가는지 꺼지는지는 장비 설정(DELAYED_GUARD_MODE, GUARD_MODE_TIMEOUT 등)에 따른다.** 회사 PC 장비는 DELAYED_GUARD_MODE=0, GUARD_MODE_TIMEOUT=600 이었다. 랙 장비 설정이 다르면 `Active mode -> Guard mode` 줄에서 실패한다(FW 결함이 아니라 전제 차이).
 - 회사 PC 에서는 부팅 직후 Guard 에 들어갔다 13초 만에 나오면 adb 용 USB 가 죽은 일이 한 번 있었다(커널 `UsbFfs-worker: page allocation failure`). 그래서 WAIT:120 과 60초 이상의 ACC_BLINK 를 쓴다.
-- 한 묶음(3대)이 ACC 채널을 같이 쓰므로 `ACC_OFF_KEEP_POWER` 가 들어간 TC 는 묶음 단위로 돈다.
+- 한 묶음(3대)이 ACC 채널을 같이 쓰므로 `ACC_BLINK` 가 들어간 TC 는 묶음 단위로 돈다.
 - `needs` 의 커밋이 없는 펌웨어에서는 실패하는 것이 맞다. 회사 PC 에서 통과한 펌웨어는 커밋 빌드 이름(예: ac4eed_261218)이라 랙의 RC 이름과 다르다. 그 커밋이 들어간 RC 가 올라온 뒤에 돌린다.
 - 가짜 서버가 필요한 TC(fake_ws)는 회사 PC 전용이라 이 시트에 넣지 않는다.
 - 결과는 지금처럼 `results\<장비>_<시각>.json` 의 `cases[].id` 에 `JX759_04` 같은 번호 그대로 올리면 대시보드의 "회귀에 넣은 완료 일감 TC" 표에 붙는다. 정기 시트로 옮기며 번호를 바꾸면 `results\moved.json` 에 `{"JX759_04": "XVD-043"}` 처럼 적는다.

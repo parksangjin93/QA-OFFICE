@@ -263,17 +263,44 @@ def xvd_rows(xvd_cases):
     - setting -> SHELL:sed ... + TAG 에 setting_change(하네스가 setting.ini 를 통째로 백업·원복하므로 원복 행은 넣지 않는다)
     - psu 로 전압을 내렸다 되돌리는 구간 -> WAIT:120 다음 ACC_BLINK:<초> 한 스텝. 랙은 ACC OFF 와 ON 을 따로 걸 수 없어서,
       그 구간의 로그 판정(CHECK·ABSENT)은 ACC_BLINK 뒤로 모은다. 그 구간에 셸 판정이 있으면 랙으로 못 옮긴다.
+
+    랙 하네스는 한 TC 의 ACTION 을 스텝 번호와 상관없이 전부 먼저 실행하고 그 뒤에 CHECK·SHELL_CHECK 를 본다. ACTION 이 시작될 때
+    그때까지의 로그를 비우므로, CHECK 가 볼 수 있는 것은 마지막 ACTION 이 도는 동안과 그 뒤의 줄뿐이다(2026-12-21 랙 세션). 그래서:
+    - 마지막 ACTION 보다 앞의 로그 판정(wait)은, 부팅 완료를 기다리는 줄이면 뺀다(REBOOT 가 BOOT 까지 기다린다). 그 밖의 줄이면 그 TC 는 못 옮긴다.
+    - 판정 사이의 기다림(sleep)은 ACTION WAIT 가 아니라 SHELL_CHECK "sleep N; echo WAITED" 로 낸다(한 번에 30초까지).
+    - 로그 CHECK 를 먼저, SHELL_CHECK 를 뒤에 둔다(셸 판정은 어차피 ACTION 이 다 끝난 뒤에 돈다). 같은 SHELL_CHECK 는 하나만 남긴다.
     """
     rows, skipped = [], []
     for c in xvd_cases:
-        steps, n, bad, setting, in_off, off_at, off_sleep = [], 0, "", False, False, None, 0
+        steps, n, bad, setting, in_off, off_at, off_sleep, keep_order = [], 0, "", False, False, None, 0, False
 
         def chk(st, first):
             return (n, st["pattern"], "CHECK", st["pattern"], int(st.get("timeout") or 120), "ACTION" if first else "PREV_STEP", "REGEX", None)
 
-        after_blink = 0
-        for st in c["steps"]:
+        after_blink, dropped = 0, []
+        src = list(c["steps"])
+        acts = [i for i, x in enumerate(src) if x["do"] in ("reboot", "setting", "psu")]
+        last_act = acts[-1] if acts else -1
+        # 마지막 ACTION 이 psu 복귀면, ACC_BLINK 는 내린 스텝 자리에서 시작한다. 그 사이의 wait 는 ACC_BLINK 가 도는 동안의 줄이라 보인다.
+        lows = [i for i, x in enumerate(src) if x["do"] == "psu" and not x.get("restore")]
+        if last_act >= 0 and src[last_act]["do"] == "psu" and src[last_act].get("restore") and lows:
+            last_act = lows[-1]
+        for idx, st in enumerate(src):
             do = st["do"]
+            if do == "wait" and idx < last_act:
+                if re.search(r"FW_VERSION|RecorderFWVersion|\) BOOT", st["pattern"]):
+                    dropped.append(st["pattern"])
+                    continue
+                bad = "마지막 ACTION 앞의 로그 판정(%s)이 있어 랙으로 못 옮김(랙은 ACTION 을 전부 먼저 실행한다. TC 를 나눠야 함)" % st["pattern"][:40]
+                break
+            if do == "sleep" and idx > last_act and not in_off:
+                left = int(float(st.get("seconds") or 10))
+                while left > 0:
+                    n += 1
+                    steps.append(SC(n, "sleep %d; echo WAITED" % min(30, left), "WAITED", "기다림 %d초" % min(30, left)))
+                    left -= 30
+                keep_order = True
+                continue
             if do == "reboot":
                 steps.append(A("REBOOT"))
                 after_blink = 0
@@ -328,8 +355,36 @@ def xvd_rows(xvd_cases):
         if bad or not steps:
             skipped.append("%s: %s" % (c["id"], bad or "스텝 없음"))
             continue
+        # 같은 SHELL_CHECK 는 하나만(적용 직후 되읽기와 재부팅 뒤 되읽기가 랙에서는 둘 다 재부팅 뒤에 돈다).
+        seen_sc, uniq = set(), []
+        for x in steps:
+            if x[2] == "SHELL_CHECK" and not x[3].startswith("sleep "):
+                if x[3] in seen_sc:
+                    continue
+                seen_sc.add(x[3])
+            uniq.append(x)
+        steps = uniq
+        if not keep_order:      # ACTION -> 로그 CHECK·ABSENT -> SHELL_CHECK 순으로
+            steps = ([x for x in steps if x[2] == "ACTION"] + [x for x in steps if x[2] in ("CHECK", "ABSENT")]
+                     + [x for x in steps if x[2] == "SHELL_CHECK"])
+        # 순서를 바꿨으니 번호를 다시 매기고, 첫 CHECK 만 ACTION 기준으로 둔다.
+        k, first, renum = 0, True, []
+        for x in steps:
+            if x[2] == "ACTION":
+                renum.append(x)
+                continue
+            k += 1
+            x = (k,) + tuple(x[1:])
+            if x[2] == "CHECK":
+                x = x[:5] + ("ACTION" if first else "PREV_STEP",) + x[6:]
+                first = False
+            renum.append(x)
+        steps = renum
         note = ("자동 반영(XVD-302): %s / 회사 PC %s 에서 검증1 통과, 검증2 동의 / 판정 스텝의 명령·기대값은 그때 그대로(기대값은 실제 출력으로 검산) / "
-                "ACTION 은 랙 xvd302-harness 이름으로 옮김" % (c["issue"], c.get("device")))
+                "ACTION 은 랙 xvd302-harness 이름으로 옮김 / 랙은 ACTION 을 먼저 다 실행하므로 로그 CHECK 를 앞에, SHELL_CHECK 를 뒤에 둠"
+                % (c["issue"], c.get("device")))
+        if dropped:
+            note += " / 뺀 CHECK(마지막 ACTION 앞의 부팅 줄이라 랙에서 못 봄. REBOOT 가 BOOT 까지 기다림): " + ", ".join(dropped)
         if any(x[3].startswith("ACC_BLINK") for x in steps if x[2] == "ACTION"):
             note += " / 회사 PC 에서는 전원공급기를 11.5V 로 내려 ACC OFF 를 만들었고(OBDPRO 전원), ACC 를 끊은 동안의 로그 판정을 ACC_BLINK 뒤로 모음. ACC 를 끊으면 Guard 로 가는 설정이어야 함"
         if any("sed -i '/^" in x[3] for x in steps if x[2] == "ACTION"):

@@ -1,0 +1,44 @@
+{
+  "issueKey": "XVD302-752",
+  "jobId": "xvd302_xt_dev_dcff42eb_XVD302-752",
+  "sha": "dcff42eb4bd772c4014fe6e1237f09be479623b1",
+  "branch": "xvd302_xt_dev",
+  "device": "xvd302_xt",
+  "fw": "ac4eed_261218",
+  "harness": "xvd",
+  "approvedAt": "2026-12-21T17:36:50+09:00",
+  "cases": [
+    {
+      "no": "TC-07",
+      "name": "tp2855 라이브러리·camera_config 등록 확인",
+      "purpose": "tp2855 .so 심볼릭 링크 3종과 camera_config.xml 의 tp2855 단일 등록·imx307 선순위가 깨지는 회귀를 막는다",
+      "flags": [],
+      "steps": [
+        {
+          "i": 1,
+          "do": "shell",
+          "cmd": "ls -l /usr/lib32/libmmcamera_tp2855.so /usr/lib32/libmmcamera_tp2855.so.0 /usr/lib32/libmmcamera_tp2855.so.0.0.0",
+          "expect": "(?m)\\A(?=[\\s\\S]*^lrwx.*/usr/lib32/libmmcamera_tp2855\\.so -> libmmcamera_tp2855\\.so\\.0\\.0\\.0$)(?=[\\s\\S]*^lrwx.*/usr/lib32/libmmcamera_tp2855\\.so\\.0 -> libmmcamera_tp2855\\.so\\.0\\.0\\.0$)(?=[\\s\\S]*^-rwx.*/usr/lib32/libmmcamera_tp2855\\.so\\.0\\.0\\.0$)",
+          "was": "",
+          "matched": ""
+        },
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "grep -c '<SensorName>tp2855</SensorName>' /system/etc/camera/camera_config.xml",
+          "expect": "(?m)^1$",
+          "was": "",
+          "matched": "1"
+        },
+        {
+          "i": 3,
+          "do": "shell",
+          "cmd": "grep -n '<SensorName>' /system/etc/camera/camera_config.xml",
+          "expect": "(?m)^\\d+:\\s*<SensorName>imx307</SensorName>$[\\s\\S]*^\\d+:\\s*<SensorName>tp2855</SensorName>$",
+          "was": "",
+          "matched": "92:    <SensorName>imx307</SensorName>\n114:    <SensorName>tp2855</SensorName>"
+        }
+      ]
+    }
+  ]
+}

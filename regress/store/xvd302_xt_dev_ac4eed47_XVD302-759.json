@@ -1,0 +1,395 @@
+{
+  "issueKey": "XVD302-759",
+  "jobId": "xvd302_xt_dev_ac4eed47_XVD302-759",
+  "sha": "ac4eed479abd4d2afc92ef46082479633ee1024f",
+  "branch": "xvd302_xt_dev",
+  "device": "xvd302_xt",
+  "fw": "ac4eed_261218",
+  "harness": "xvd",
+  "approvedAt": "2026-12-21T17:36:41+09:00",
+  "cases": [
+    {
+      "no": "TC-03",
+      "name": "G임계값 setting.ini 재부팅 유지",
+      "purpose": "GUARD_MODE_G_THRESHOLD 에 쓴 값이 재부팅 뒤 기본값으로 되돌아가거나 키가 중복 기록되는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가"
+      ],
+      "steps": [
+        {
+          "i": 1,
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "100"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$",
+          "was": "GUARD_MODE_G_THRESHOLD=100",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=100"
+        },
+        {
+          "i": 3,
+          "do": "reboot"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": null,
+          "matched": "Dec 21 00:57:26 xvd302 user.notice dr: (LogWriter:1649) FW_VERSION XVD-302_ac4eed_261218"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$",
+          "was": "GUARD_MODE_G_THRESHOLD=100",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=100"
+        },
+        {
+          "i": 6,
+          "do": "wait",
+          "pattern": "RecorderFWVersion",
+          "timeout": null,
+          "matched": "Dec 21 00:59:13 xvd302 user.notice dr: (dms4:uploader:1848) RecorderFWVersion : XVD-302_ac4eed_261218(XVD-302_ac4eed_261"
+        },
+        {
+          "i": 7,
+          "do": "shell",
+          "cmd": "grep -c GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^1$",
+          "was": "",
+          "matched": "1"
+        },
+        {
+          "i": 8,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$",
+          "was": "GUARD_MODE_G_THRESHOLD=100",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=100"
+        }
+      ]
+    },
+    {
+      "no": "TC-04",
+      "name": "임계값 100 Guard 진입 반영",
+      "purpose": "Guard 진입 시 anymotion 임계값이 설정값 대신 하드코딩값(47/60mg)으로 들어가는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "i": 1,
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "100"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$",
+          "was": "GUARD_MODE_G_THRESHOLD=100",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=100"
+        },
+        {
+          "i": 3,
+          "do": "reboot"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": null,
+          "matched": "Dec 21 01:00:45 xvd302 user.notice dr: (LogWriter:1601) FW_VERSION XVD-302_ac4eed_261218"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=100$",
+          "was": "GUARD_MODE_G_THRESHOLD=100",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=100"
+        },
+        {
+          "i": 6,
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "i": 7,
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": null,
+          "matched": "Dec 21 01:02:27 xvd302 user.notice dr: (MICOM:1615) ACC Remove"
+        },
+        {
+          "i": 8,
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": null,
+          "matched": "Dec 21 01:02:28 xvd302 user.notice dr: (MICOM:1615) @@@@@@@ Now, Active mode -> Guard mode"
+        },
+        {
+          "i": 9,
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=100mg",
+          "timeout": null,
+          "matched": "Dec 21 01:02:28 xvd302 user.info kernel: [  125.262584] accel enable_anymotion_interrupt: 1 threshold=100mg"
+        },
+        {
+          "i": 10,
+          "do": "sleep"
+        },
+        {
+          "i": 11,
+          "do": "absent",
+          "pattern": "threshold=47mg",
+          "timeout": null
+        },
+        {
+          "i": 12,
+          "do": "absent",
+          "pattern": "threshold=60mg",
+          "timeout": null
+        },
+        {
+          "i": 13,
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "i": 14,
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": null,
+          "matched": "Dec 21 01:03:26 xvd302 user.notice dr: (MICOM:1615) ACC Detect!!"
+        },
+        {
+          "i": 15,
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": null,
+          "matched": "Dec 21 01:03:27 xvd302 user.notice dr: (MICOM:1615) @@@@@@@ Now, Guard mode -> Active mode"
+        }
+      ]
+    },
+    {
+      "no": "TC-05",
+      "name": "임계값 40 경계값 반영",
+      "purpose": "낮은 임계값이 최소값으로 클램핑되거나 기본값으로 대체되는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "i": 1,
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "40"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=40$",
+          "was": "GUARD_MODE_G_THRESHOLD=40",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=40"
+        },
+        {
+          "i": 3,
+          "do": "reboot"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": null,
+          "matched": "Dec 21 01:04:46 xvd302 user.notice dr: (LogWriter:1624) FW_VERSION XVD-302_ac4eed_261218"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=40$",
+          "was": "GUARD_MODE_G_THRESHOLD=40",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=40"
+        },
+        {
+          "i": 6,
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "i": 7,
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": null,
+          "matched": "Dec 21 01:06:27 xvd302 user.notice dr: (MICOM:1628) ACC Remove"
+        },
+        {
+          "i": 8,
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": null,
+          "matched": "Dec 21 01:06:28 xvd302 user.notice dr: (MICOM:1628) @@@@@@@ Now, Active mode -> Guard mode"
+        },
+        {
+          "i": 9,
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=40mg",
+          "timeout": null,
+          "matched": "Dec 21 01:06:28 xvd302 user.info kernel: [  124.314914] accel enable_anymotion_interrupt: 1 threshold=40mg"
+        },
+        {
+          "i": 10,
+          "do": "sleep"
+        },
+        {
+          "i": 11,
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "i": 12,
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": null,
+          "matched": "Dec 21 01:07:26 xvd302 user.notice dr: (MICOM:1628) ACC Detect!!"
+        },
+        {
+          "i": 13,
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": null,
+          "matched": "Dec 21 01:07:27 xvd302 user.notice dr: (MICOM:1628) @@@@@@@ Now, Guard mode -> Active mode"
+        }
+      ]
+    },
+    {
+      "no": "TC-11",
+      "name": "임계값 150 ACC 반복 시 재적용",
+      "purpose": "Guard 진입·해제를 반복할 때 임계값이 기본값으로 떨어지는 회귀를 막는다.",
+      "flags": [
+        "설정 변경",
+        "없는 설정 키 추가",
+        "전원 전압 변경(같은 전원공급기 장비도 같이 내려감)"
+      ],
+      "steps": [
+        {
+          "i": 1,
+          "do": "setting",
+          "set": {
+            "GUARD_MODE_G_THRESHOLD": "150"
+          },
+          "add": {
+            "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+          }
+        },
+        {
+          "i": 2,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=150$",
+          "was": "GUARD_MODE_G_THRESHOLD=150",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=150"
+        },
+        {
+          "i": 3,
+          "do": "reboot"
+        },
+        {
+          "i": 4,
+          "do": "wait",
+          "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+          "timeout": null,
+          "matched": "Dec 21 01:29:49 xvd302 user.notice dr: (LogWriter:1589) FW_VERSION XVD-302_ac4eed_261218"
+        },
+        {
+          "i": 5,
+          "do": "shell",
+          "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+          "expect": "(?m)^\\d+:GUARD_MODE_G_THRESHOLD=150$",
+          "was": "GUARD_MODE_G_THRESHOLD=150",
+          "matched": "27:GUARD_MODE_G_THRESHOLD=150"
+        },
+        {
+          "i": 6,
+          "do": "psu",
+          "volts": 11.5
+        },
+        {
+          "i": 7,
+          "do": "wait",
+          "pattern": "ACC Remove",
+          "timeout": null,
+          "matched": "Dec 21 01:31:33 xvd302 user.notice dr: (MICOM:1592) ACC Remove"
+        },
+        {
+          "i": 8,
+          "do": "wait",
+          "pattern": "Active mode -> Guard mode",
+          "timeout": null,
+          "matched": "Dec 21 01:31:33 xvd302 user.notice dr: (MICOM:1592) @@@@@@@ Now, Active mode -> Guard mode"
+        },
+        {
+          "i": 9,
+          "do": "wait",
+          "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+          "timeout": null,
+          "matched": "Dec 21 01:31:33 xvd302 user.info kernel: [  125.392309] accel enable_anymotion_interrupt: 1 threshold=150mg"
+        },
+        {
+          "i": 10,
+          "do": "sleep"
+        },
+        {
+          "i": 11,
+          "do": "absent",
+          "pattern": "threshold=47mg",
+          "timeout": null
+        },
+        {
+          "i": 12,
+          "do": "psu",
+          "restore": true
+        },
+        {
+          "i": 13,
+          "do": "wait",
+          "pattern": "ACC Detect!!",
+          "timeout": null,
+          "matched": "Dec 21 01:32:31 xvd302 user.notice dr: (MICOM:1592) ACC Detect!!"
+        },
+        {
+          "i": 14,
+          "do": "wait",
+          "pattern": "Guard mode -> Active mode",
+          "timeout": null,
+          "matched": "Dec 21 01:32:32 xvd302 user.notice dr: (MICOM:1592) @@@@@@@ Now, Guard mode -> Active mode"
+        }
+      ]
+    }
+  ]
+}
