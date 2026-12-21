@@ -16,6 +16,7 @@ import base64
 import glob
 import json
 import os
+import re
 import statistics
 import sys
 import urllib.request
@@ -279,6 +280,110 @@ def rack():
     return {"runs": runs, "rounds": rounds, "cases": cases, "specSha": latest, "moved": moved if isinstance(moved, dict) else {}}
 
 
+OFFICE_PASS = re.compile(r"통과|pass|ok|정상|이상 없음", re.I)
+OFFICE_FAIL = re.compile(r"실패|fail|\bng\b|불일치|재현됨|다름", re.I)
+
+
+def _skeleton_rows(path):
+    """뼈대 사본의 '한눈에 보기' 표: [(번호, 검증1, 직접 시험 결과)]. 열 이름으로 찾는다. 표가 다른 모양이면 빈 목록."""
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    head, out = None, []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("|"):
+            if head and out:
+                break
+            continue
+        cells = [c.strip() for c in line.strip("|").replace("\\|", "\u0001").split("|")]
+        if head is None:
+            if "번호" in cells and "검증1" in cells and "직접 시험 결과" in cells:
+                head = cells
+            continue
+        if len(cells) == len(head) and cells[0].startswith("TC-"):
+            row = dict(zip(head, cells))
+            out.append((row["번호"], row["검증1"], row["직접 시험 결과"]))
+    return out
+
+
+def office(rows):
+    """커밋 검증(QA 오피스) 실적 세 가지. 검토함의 일감 파일과 결과 파일만 읽는다.
+    1) 수정 전 FW 실행: 수정 확인됨 / 구분 못 함 ...  2) 검증1 통과가 직접 시험에서 뒤집힌 수  3) 일감 처리 시간의 전후 비교."""
+    import verify_report as vr
+    base = os.environ.get("QA_REVIEW_BASE") or os.path.dirname(os.path.dirname(os.path.dirname(RACK_RESULTS)))
+    jobs = []
+    for pat in (os.path.join(base, "queue", "*.json"), os.path.join(base, "archive", "jobs", "*.json")):
+        for p in glob.glob(pat):
+            j = load_json(p)
+            if isinstance(j, dict) and (j.get("steps") or {}).get("verify1") == "완료" and j.get("issueKey"):
+                jobs.append(j)
+    jobs.sort(key=lambda j: str((j.get("verify1") or {}).get("at") or ""))
+    before = {"jobs": 0, "counts": {}, "rows": []}
+    direct = {"jobs": 0, "passRows": 0, "confirmed": 0, "overturned": 0, "unchecked": 0, "rows": []}
+    v1min, v2min, keys, first = [], [], set(), None
+    for j in jobs:
+        key, a, b = j["issueKey"], j.get("verify1") or {}, j.get("verify2") or {}
+        keys.add(key)
+        at = str(a.get("at") or "")
+        first = at[:10] if at and (first is None or at[:10] < first) else first
+        for box, d in ((v1min, a), (v2min, b)):
+            try:
+                m = (t_iso(d["at"]) - t_iso(d["startedAt"])).total_seconds() / 60
+                if 0 < m < 24 * 60:
+                    box.append(round(m, 1))
+            except (KeyError, TypeError, ValueError):
+                pass
+        v1 = load_json(os.path.join(base, "work", str(j.get("id")), "verify1.json"), {}) or {}
+        had = False
+        for c in v1.get("cases") or []:
+            bf = c.get("before") if isinstance(c, dict) else None
+            if isinstance(bf, dict):
+                had = True
+                lab = vr.before_label(bf, c.get("outcome")) or "기타"
+                before["counts"][lab] = before["counts"].get(lab, 0) + 1
+                before["rows"].append({"key": key, "no": c.get("no"), "before": bf.get("outcome"), "after": c.get("outcome"), "label": lab,
+                                       "fwBefore": v1.get("fwBefore"), "fw": v1.get("fw")})
+        before["jobs"] += 1 if had else 0
+        copy = (j.get("skeleton") or {}).get("copy")
+        sk = _skeleton_rows(copy) if isinstance(copy, str) and copy else None
+        if sk:
+            direct["jobs"] += 1
+            for no, o, cellv in sk:
+                if o != "통과":
+                    continue
+                direct["passRows"] += 1
+                text = cellv.replace("(장비 확인)", "").strip()
+                if not text:
+                    direct["unchecked"] += 1
+                elif OFFICE_FAIL.search(text):
+                    direct["overturned"] += 1
+                    direct["rows"].append({"key": key, "no": no, "text": text[:160]})
+                elif OFFICE_PASS.search(text):
+                    direct["confirmed"] += 1
+                else:
+                    direct["unchecked"] += 1
+    # 처리 시간: 내 손에 있던 근무 시간(lead 의 wh)을 일감별로 더해서, 커밋 검증을 거친 일감과 그 전 일감을 견준다(같은 Jira 프로젝트만).
+    per = {}
+    for r in rows:
+        x = per.setdefault(r["key"], {"wh": 0.0, "to": ""})
+        x["wh"] += r["wh"]
+        x["to"] = max(x["to"], r["to"])
+    projects = set(k.split("-")[0] for k in keys)
+    inside = [round(per[k]["wh"], 1) for k in keys if k in per]
+    outside = [round(v["wh"], 1) for k, v in per.items() if k not in keys and k.split("-")[0] in projects and first and v["to"][:10] < first]
+    med = lambda xs: round(statistics.median(xs), 1) if xs else None
+    return {"jobs": len(jobs), "issues": len(keys), "first": first, "before": before, "direct": direct,
+            "time": {"office": {"n": len(inside), "medianWh": med(inside)}, "prior": {"n": len(outside), "medianWh": med(outside)},
+                     "projects": sorted(projects), "v1MedianMin": med(v1min), "v1N": len(v1min), "v2MedianMin": med(v2min), "v2N": len(v2min)}}
+
+
+def t_iso(s):
+    return datetime.fromisoformat(str(s))
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -289,7 +394,7 @@ def main():
             HOLIDAYS.update(str(x) for x in days)
     rows = lead(Jira())
     data = {"builtAt": datetime.now(KST).replace(microsecond=0).isoformat(), "since": SINCE, "lead": rows, "regress": regress(), "rack": rack(),
-            "rackMap": tcmap(), "noRackProducts": NO_RACK_PRODUCTS,
+            "rackMap": tcmap(), "noRackProducts": NO_RACK_PRODUCTS, "office": office(rows),
             "work": {"start": WORK_START, "end": WORK_END, "holidays": len(HOLIDAYS)}}
     # 숫자가 그대로면 파일을 다시 쓰지 않는다. 만든 시각만 바뀌어 매번 대시보드에 다시 올라가는 것을 막는다.
     old = load_json(OUT, {}) or {}
