@@ -34,7 +34,8 @@
         {
           "do": "wait",
           "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 00:57:26"
         },
         {
           "do": "shell",
@@ -44,7 +45,8 @@
         {
           "do": "wait",
           "pattern": "RecorderFWVersion",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 00:59:13"
         },
         {
           "do": "shell",
@@ -90,7 +92,8 @@
         {
           "do": "wait",
           "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:00:45"
         },
         {
           "do": "shell",
@@ -104,17 +107,20 @@
         {
           "do": "wait",
           "pattern": "ACC Remove",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:02:27"
         },
         {
           "do": "wait",
           "pattern": "Active mode -> Guard mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:02:28"
         },
         {
           "do": "wait",
           "pattern": "accel enable_anymotion_interrupt: 1 threshold=100mg",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:02:28"
         },
         {
           "do": "sleep",
@@ -135,12 +141,14 @@
         {
           "do": "wait",
           "pattern": "ACC Detect!!",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:03:26"
         },
         {
           "do": "wait",
           "pattern": "Guard mode -> Active mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:03:27"
         }
       ]
     },
@@ -176,7 +184,8 @@
         {
           "do": "wait",
           "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:04:46"
         },
         {
           "do": "shell",
@@ -190,17 +199,20 @@
         {
           "do": "wait",
           "pattern": "ACC Remove",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:06:27"
         },
         {
           "do": "wait",
           "pattern": "Active mode -> Guard mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:06:28"
         },
         {
           "do": "wait",
           "pattern": "accel enable_anymotion_interrupt: 1 threshold=40mg",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:06:28"
         },
         {
           "do": "sleep",
@@ -213,18 +225,20 @@
         {
           "do": "wait",
           "pattern": "ACC Detect!!",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:07:26"
         },
         {
           "do": "wait",
           "pattern": "Guard mode -> Active mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:07:27"
         }
       ]
     },
     {
       "id": "JX759_11",
-      "name": "XVD302-759 임계값 150 ACC 반복 시 재적용",
+      "name": "XVD302-759 임계값 150 Guard 진입 반영",
       "issue": "XVD302-759",
       "device": "xvd302_xt",
       "purpose": "Guard 진입·해제를 반복할 때 임계값이 기본값으로 떨어지는 회귀를 막는다.",
@@ -254,7 +268,8 @@
         {
           "do": "wait",
           "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:29:49"
         },
         {
           "do": "shell",
@@ -268,17 +283,20 @@
         {
           "do": "wait",
           "pattern": "ACC Remove",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:31:33"
         },
         {
           "do": "wait",
           "pattern": "Active mode -> Guard mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:31:33"
         },
         {
           "do": "wait",
           "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:31:33"
         },
         {
           "do": "sleep",
@@ -295,12 +313,14 @@
         {
           "do": "wait",
           "pattern": "ACC Detect!!",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:32:31"
         },
         {
           "do": "wait",
           "pattern": "Guard mode -> Active mode",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 21 01:32:32"
         }
       ]
     },
@@ -393,22 +413,26 @@
         {
           "do": "wait",
           "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 18 06:37:11"
         },
         {
           "do": "wait",
           "pattern": "NOW START RECORDING!!!!",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 18 06:37:12"
         },
         {
           "do": "wait",
           "pattern": "RECORD ON\\(SD\\)",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 18 06:37:20"
         },
         {
           "do": "wait",
           "pattern": "RECORD ON\\(EMMC\\)",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 18 06:37:20"
         },
         {
           "do": "absent",
@@ -443,7 +467,8 @@
         {
           "do": "wait",
           "pattern": "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected",
-          "timeout": 120
+          "timeout": 120,
+          "seen": "Dec 18 06:39:12"
         },
         {
           "do": "ws_wait",

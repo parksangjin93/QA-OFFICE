@@ -197,7 +197,11 @@ def build_xvd():
                 if do == "shell":
                     steps.append({"do": "shell", "cmd": s["cmd"], "expect": s["expect"]})
                 elif do == "wait":
-                    steps.append({"do": "wait", "pattern": s["pattern"], "timeout": int(float(s.get("timeout") or 120))})
+                    d = {"do": "wait", "pattern": s["pattern"], "timeout": int(float(s.get("timeout") or 120))}
+                    m = re.match(r"^([A-Z][a-z]{2} +\d+ [\d:]{8}) ", str(s.get("matched") or ""))
+                    if m:
+                        d["seen"] = m.group(1)       # 검증1 때 그 줄이 찍힌 시각(초). 실행기는 안 읽고, 랙으로 옮길 때 쓴다
+                    steps.append(d)
                 elif do == "absent":
                     steps.append({"do": "absent", "pattern": s["pattern"]})
                 elif do == "reboot":
@@ -271,6 +275,8 @@ def rack_prefix_grep(pat, absent):
         ere = ere.replace(a, b)
     if "'" in ere or re.search(r"\\[A-Za-z]", ere) or "(?" in ere:
         return None
+    if not ere.startswith("^"):
+        ere = ere.replace("(?:", "(")
     cmd = "grep -cE '%s' $(ls -t /mnt/user0/syslog_2* | head -1)" % ere     # 큰따옴표는 쓰지 않는다(랙은 큰따옴표가 섞인 명령을 따로 다룬다)
     return cmd, ("^0$" if absent else "^[1-9][0-9]*$")
 
@@ -297,7 +303,7 @@ def xvd_rows(xvd_cases):
         def chk(st, first):
             return (n, st["pattern"], "CHECK", st["pattern"], int(st.get("timeout") or 120), "ACTION" if first else "PREV_STEP", "REGEX", None)
 
-        after_blink, dropped, as_grep = 0, [], []
+        after_blink, dropped, as_grep, tail, unordered = 0, [], [], [], []
         src = list(c["steps"])
         acts = [i for i, x in enumerate(src) if x["do"] in ("reboot", "setting", "psu")]
         last_act = acts[-1] if acts else -1
@@ -305,8 +311,31 @@ def xvd_rows(xvd_cases):
         lows = [i for i, x in enumerate(src) if x["do"] == "psu" and not x.get("restore")]
         if last_act >= 0 and src[last_act]["do"] == "psu" and src[last_act].get("restore") and lows:
             last_act = lows[-1]
+        # 검증1 때 같은 초에 찍힌 연속 wait 는 순서가 부팅마다 바뀔 수 있다(2026-12-21 랙: RECORD ON(SD)/(EMMC)).
+        # 랙은 CHECK 를 순서대로 읽어서, 뒤의 줄이 먼저 나오면 지나쳐 버린다. 그런 묶음은 "둘 중 아무거나" 로 기다리고,
+        # 각각 나왔는지는 로그 파일에서 세는 SHELL_CHECK 로 따로 본다.
+        group = {}
+        for i in range(len(src) - 1):
+            a, b = src[i], src[i + 1]
+            if a["do"] == b["do"] == "wait" and a.get("seen") and a.get("seen") == b.get("seen") \
+                    and not a["pattern"].startswith("^") and not b["pattern"].startswith("^"):
+                g = group.get(i) or [i]
+                g.append(i + 1)
+                for j in g:
+                    group[j] = g
         for idx, st in enumerate(src):
             do = st["do"]
+            if do == "wait" and idx in group and idx >= last_act:
+                pats = [rack_pattern(src[j]["pattern"]) for j in group[idx]]
+                n += 1
+                steps.append(chk(dict(st, pattern="(?:%s)" % "|".join(pats)), after_blink == 0))
+                after_blink += 1
+                g = rack_prefix_grep(rack_pattern(st["pattern"]), False)
+                if g:
+                    tail.append((g[0], g[1], "로그 파일에 있어야 함: " + st["pattern"]))
+                if idx == group[idx][0]:
+                    unordered.append(" / ".join(src[j]["pattern"] for j in group[idx]) + ("" if g else " (따로 세는 판정은 못 만듦)"))
+                continue
             if do == "wait" and idx < last_act:
                 if re.search(r"FW_VERSION|RecorderFWVersion|\) BOOT", st["pattern"]):
                     dropped.append(st["pattern"])
@@ -383,6 +412,9 @@ def xvd_rows(xvd_cases):
         if bad or not steps:
             skipped.append("%s: %s" % (c["id"], bad or "스텝 없음"))
             continue
+        for cmd, exp, method in tail:
+            n += 1
+            steps.append(SC(n, cmd, exp, method))
         # 같은 SHELL_CHECK 는 하나만(적용 직후 되읽기와 재부팅 뒤 되읽기가 랙에서는 둘 다 재부팅 뒤에 돈다).
         seen_sc, uniq = set(), []
         for x in steps:
@@ -411,6 +443,9 @@ def xvd_rows(xvd_cases):
         note = ("자동 반영(XVD-302): %s / 회사 PC %s 에서 검증1 통과, 검증2 동의 / 판정 스텝의 명령·기대값은 그때 그대로(기대값은 실제 출력으로 검산) / "
                 "ACTION 은 랙 xvd302-harness 이름으로 옮김 / 랙은 ACTION 을 먼저 다 실행하므로 로그 CHECK 를 앞에, SHELL_CHECK 를 뒤에 둠"
                 % (c["issue"], c.get("device")))
+        if unordered:
+            note += (" / 검증1 때 같은 초에 찍힌 줄은 순서가 부팅마다 바뀔 수 있어 '둘 중 아무거나' 로 기다리고, 각각 나왔는지는 "
+                     "로그 파일에서 세는 SHELL_CHECK 로 봄: " + "; ".join(unordered))
         if as_grep:
             note += " / 줄 맨 앞(호스트명 등)을 보는 판정은 랙이 본문만 봐서, 지금 부팅의 로그 파일에서 세는 SHELL_CHECK 로 바꿈: " + ", ".join(as_grep)
         if dropped:

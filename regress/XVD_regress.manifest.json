@@ -1,7 +1,7 @@
 {
   "file": "XVD_regress.xlsx",
-  "sha256": "e45cb18de288be98f970d32b80902d5dff934c0103d4df896e57a46c8e1a37ef",
-  "builtAt": "2026-12-21T17:42:26+09:00",
+  "sha256": "f81b1a645dcbaef100bd5ac4b2c7f040d08e30e1770a0d2ea44ef4e47ece01a1",
+  "builtAt": "2026-12-21T17:45:06+09:00",
   "cases": [
     "JX740_02",
     "JX740_03",
@@ -13,7 +13,7 @@
     "JX759_05",
     "JX759_11"
   ],
-  "rows": 57,
+  "rows": 66,
   "issues": [
     "XVD302-740",
     "XVD302-752",
