@@ -21,7 +21,8 @@ Jira·GitLab 에는 아무것도 쓰지 않는다. 쓰는 곳은 검토함의 qu
       "fw": "1.3.0.RC11",                   시험한 펌웨어(검증1 은 필수)
       "summary": "한두 줄 요약",
       "cases": [
-        {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "actual": "실제 나온 값(검증1 만)", "note": ""}
+        {"no": "TC-01", "outcome": "통과", "evidence": "로그 파일 경로와 줄, 또는 로그 인용", "actual": "실제 나온 값(검증1 만)", "note": "",
+         "before": {"outcome": "실패", "evidence": "...", "actual": "...", "note": ""}}   # before 는 수정 전 FW 로도 돌린 TC 만
       ]
     }
   검증1 outcome: 통과 / 실패 / 확인 필요 / 미실행
@@ -68,6 +69,11 @@ FW_ROOTS = {
 TAG_BUILD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "fota-prep")
 TAG_BUILD_PRODUCTS = ("XVM508",)
 SKIP = "검증 제외"
+# 수정 전 FW 로도 돌려 보는 TC 의 구분(2026-12-22). 수정 전에는 실패하고 수정 후에는 통과해야 TC 가 결함을 잡는 것이다.
+BEFORE_KINDS = ("원래 증상 재현", "정상 경로")
+BEFORE_OUTCOMES = ("통과", "실패", "확인 필요", "미실행")
+# 수정 전 FW 실행을 하지 않는 제품: XVM508 은 롤백 방지가 있고 태그 빌드뿐이라 직전 빌드로 내릴 수 없다.
+NO_BEFORE_PRODUCTS = ("XVM508",)
 LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
 
 
@@ -100,6 +106,46 @@ def tc_numbers(work):
             if m and m.group(1) not in out:
                 out.append(m.group(1))
     return out
+
+
+def before_numbers(work):
+    """수정 전 FW 로도 돌려 볼 TC 번호. tc.md 의 '구분' 이 BEFORE_KINDS 로 시작하는 것."""
+    out, col = [], None
+    with open(os.path.join(work, "tc.md"), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip("|"))]
+            if col is None:
+                if "번호" in cells:
+                    col = cells.index("구분") if "구분" in cells else -1
+                continue
+            if col < 0 or not re.match(r"^TC-\d+$", cells[0]) or cells[0] in out or col >= len(cells):
+                continue
+            if cells[col].startswith(BEFORE_KINDS):
+                out.append(cells[0])
+    return out
+
+
+def before_label(before, after):
+    """수정 전·후 판정을 한 낱말로. 뼈대 표와 회귀 후보에 쓴다."""
+    b = (before or {}).get("outcome")
+    if not b:
+        return ""
+    if b == "미실행":
+        return "수정 전 못 돌림"
+    if b == "확인 필요" or after == "확인 필요":
+        return "가릴 수 없음"
+    if b == "실패" and after == "통과":
+        return "수정 확인됨"
+    if b == "통과" and after == "통과":
+        return "구분 못 함"
+    if b == "실패" and after == "실패":
+        return "그대로 실패"
+    if b == "통과" and after == "실패":
+        return "수정 후 나빠짐"
+    return ""
 
 
 def direct_numbers(work):
@@ -161,6 +207,7 @@ def check(step, res, numbers, job, camera=()):
     if not isinstance(cases, list) or not cases:
         return errs + ["cases 가 비어 있습니다"]
     seen = []
+    any_before = False
     for i, c in enumerate(cases):
         if not isinstance(c, dict):
             errs.append("cases[%d] 가 객체가 아닙니다" % i)
@@ -186,6 +233,27 @@ def check(step, res, numbers, job, camera=()):
                 errs.append("%s: %s 인데 actual(실제 나온 값)이 없습니다. 장비에서 본 줄·값·줄 수를 400자 이내로 적습니다" % (no, oc))
             elif len(act) > 400:
                 errs.append("%s: actual 이 너무 깁니다(400자 넘음)" % no)
+        bf = c.get("before")
+        if step == "verify1" and bf is not None:
+            # before: 같은 TC 를 수정 전 FW 로 돌린 결과(2026-12-22). 있을 때만 본다.
+            if not isinstance(bf, dict) or str(bf.get("outcome") or "") not in BEFORE_OUTCOMES:
+                errs.append("%s: before.outcome 은 %s 중 하나여야 합니다" % (no, " / ".join(BEFORE_OUTCOMES)))
+            elif bf["outcome"] == "미실행":
+                if not str(bf.get("note") or "").strip():
+                    errs.append("%s: before 가 미실행인데 note(이유)가 없습니다" % no)
+            else:
+                any_before = True
+                if not str(bf.get("evidence") or "").strip():
+                    errs.append("%s: before 에 evidence(수정 전 FW 로그 근거)가 없습니다" % no)
+                ba = str(bf.get("actual") or "").strip()
+                if not ba:
+                    errs.append("%s: before 에 actual(수정 전 FW 에서 실제 나온 값)이 없습니다" % no)
+                elif len(ba) > 400:
+                    errs.append("%s: before.actual 이 너무 깁니다(400자 넘음)" % no)
+    if step == "verify1" and any_before and not str(res.get("fwBefore") or "").strip():
+        errs.append("fwBefore(수정 전 FW 로 돌릴 때 장비에서 읽은 버전)가 비어 있습니다")
+    if step == "verify1" and any_before and str(res.get("fwBefore") or "").strip() == str(res.get("fw") or "").strip():
+        errs.append("fwBefore 와 fw 가 같습니다. 수정 전 FW 와 수정 FW 는 버전이 달라야 합니다")
     if step == "verify2":
         # points: 초안 뼈대 요약표에 들어가는 TC 별 요점(2026-12-18). tc.md 의 모든 TC 에 하나씩.
         pts = res.get("points")
@@ -219,6 +287,9 @@ def to_markdown(step, job, res, counts, at):
              "- 실행: %s" % res["by"]]
     if res.get("fw"):
         lines.append("- 펌웨어: %s" % res["fw"])
+    has_before = any(isinstance(c.get("before"), dict) for c in res["cases"])
+    if has_before:
+        lines.append("- 수정 전 펌웨어: %s" % (res.get("fwBefore") or "기록 없음"))
     lines.append("- 결과: " + " · ".join("%s %d" % (k, counts.get(k, 0)) for k in OUTCOMES[step]))
     if counts.get(DIRECT):
         lines.append("- 검증1 대상 아님(→ 직접 시험): %d건" % counts[DIRECT])
@@ -227,6 +298,16 @@ def to_markdown(step, job, res, counts, at):
     lines += ["", "| 번호 | 결과 | 근거 | 비고 |", "|---|---|---|---|"]
     for c in res["cases"]:
         lines.append("| %s | %s | %s | %s |" % (c["no"], c["outcome"], cell(c.get("evidence")), cell(c.get("note"))))
+    if has_before:
+        lines += ["", "## 수정 전 펌웨어로 돌린 결과", "",
+                  "수정 전에는 실패하고 수정 후에는 통과해야 그 TC 가 이번 수정을 잡는 것입니다.", "",
+                  "| 번호 | 수정 전 | 수정 후 | 뜻 | 수정 전 실제 나온 값 | 근거 | 비고 |", "|---|---|---|---|---|---|---|"]
+        for c in res["cases"]:
+            b = c.get("before")
+            if isinstance(b, dict):
+                lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+                    c["no"], b.get("outcome"), c["outcome"], before_label(b, c["outcome"]),
+                    cell(b.get("actual")), cell(b.get("evidence")), cell(b.get("note"))))
     return "\n".join(lines) + "\n"
 
 
@@ -329,6 +410,112 @@ def find_firmware(job, base=None):
     return out
 
 
+def _commit_time(job):
+    """이 일감 커밋 중 가장 이른 것의 시각. 이보다 먼저 만들어진 빌드에는 이 커밋이 들어 있을 수 없다."""
+    ds = sorted(str(c.get("date") or "") for c in job.get("commits") or [] if c.get("date"))
+    if not ds:
+        return None
+    try:
+        t = datetime.fromisoformat(ds[0])
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=KST)
+
+
+def _device_product(device, product):
+    return not device or re.sub(r"[^a-z0-9]", "", str(product).lower()) == re.sub(r"[^a-z0-9]", "", str(device).lower())
+
+
+def find_prev_firmware(job, base=None, device=None, local_only=False):
+    """수정 전 FW: 이 일감의 커밋 시각보다 먼저 만들어진 같은 제품·같은 계열의 빌드 중 가장 최근 것. 찾기만 한다.
+
+    커밋보다 먼저 끝난 빌드라 이 커밋은 들어 있지 않다. 바로 앞 커밋의 빌드라는 보장은 없다(그 사이 커밋이 빠져 있을 수 있다).
+    로컬로 복사해 둔 검토함이면 <검토함>\\fw_prev\\<일감 번호>\\ 만 본다. device 를 주면 그 장비가 받는 이미지만 돌려준다.
+    """
+    key = job.get("issueKey")
+    if not key:
+        return []
+    local = os.path.join(base, "fw_prev", key) if base else ""
+    if local and os.path.isdir(local):
+        try:
+            meta = load_json(os.path.join(local, "prev.json"))
+        except (OSError, ValueError):
+            meta = {}
+        out = []
+        for name in sorted(os.listdir(local)):
+            if name.lower().endswith(".img"):
+                p = os.path.join(local, name)
+                m = (meta.get("files") or {}).get(name) or {}
+                out.append({"product": m.get("product", ""), "file": p, "sizeMB": round(os.path.getsize(p) / 1048576),
+                            "builtAt": m.get("builtAt", ""), "from": m.get("from", "")})
+        return out
+    if local_only:
+        return []
+    when = _commit_time(job)
+    if when is None:
+        return []
+    products = [str(p) for p in job.get("products") or []]
+    out = []
+    if any(p.startswith("XVD-302") for p in products):
+        vz = "_vz" in str(job.get("branch") or "").lower()
+        mine = set(str(job.get(k) or "")[:6].lower() for k in ("sha", "fwSha")) - set([""])
+        best = None
+        try:
+            names = os.listdir(XVD_ARTIFACTS)
+        except OSError:
+            return []
+        for d in names:
+            m = re.match(r"^(\d{8}_\d{6})_(VZ_)?([0-9a-f]{6})_\d{6}_p\d+$", d)
+            if not m or bool(m.group(2)) != vz or m.group(3) in mine:
+                continue
+            t = datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=KST)
+            if t < when and (best is None or t > best[0]):
+                best = (t, d)
+        if not best:
+            return []
+        folder = os.path.join(XVD_ARTIFACTS, best[1], "FW")
+        want_x = {"xvd302_xt": False, "xvd302_vz": True}.get(str(device or "").lower())
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            return []
+        for name in names:
+            if not (name.startswith("XVD-302_") and name.endswith(".img")):
+                continue
+            is_x = name[:-4].endswith("X")
+            if want_x is not None and is_x != want_x:
+                continue
+            p = os.path.join(folder, name)
+            out.append({"product": "XVD-302X" if is_x else "XVD-302", "file": p, "sizeMB": round(os.path.getsize(p) / 1048576),
+                        "builtAt": best[0].replace(microsecond=0).isoformat(), "from": best[1]})
+        return out
+    for product in products:
+        root = FW_ROOTS.get(product)
+        if not root or product in NO_BEFORE_PRODUCTS or not _device_product(device, product):
+            continue
+        best = None
+        try:
+            folders = [e.path for e in os.scandir(root) if e.is_dir()]
+        except OSError:
+            continue
+        for folder in folders:
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            for e in entries:
+                if not (e.name.lower().endswith(".img") and e.name.upper().startswith(product.upper() + "_")):
+                    continue
+                t = datetime.fromtimestamp(e.stat().st_mtime, KST)
+                if t < when and (best is None or t > best[0]):
+                    best = (t, e.path, e.stat().st_size)
+        if best:
+            out.append({"product": product, "file": best[1], "sizeMB": round(best[2] / 1048576),
+                        "builtAt": best[0].replace(microsecond=0).isoformat(),
+                        "from": os.path.basename(os.path.dirname(best[1]))})
+    return out
+
+
 def cmd_list(base):
     rows = []
     for path in sorted(glob.glob(os.path.join(base, "queue", "*.json"))):
@@ -350,6 +537,11 @@ def cmd_list(base):
             nums, cam = tc_numbers(work), direct_numbers(work)
         except OSError:
             nums, cam = [], {}
+        try:
+            bnums = [n for n in before_numbers(work) if n not in cam]
+        except OSError:
+            bnums = []
+        prev = find_prev_firmware(job, base, local_only=True) if todo == "verify1" else []
         rows.append({"job": job.get("id"), "issueKey": job.get("issueKey"), "products": job.get("products"),
                      "branch": job.get("branch"), "sha": str(job.get("sha"))[:8],
                      "fwSha": str(job.get("fwSha"))[:8] if job.get("fwSha") else None, "todo": todo,
@@ -359,7 +551,9 @@ def cmd_list(base):
                      "verify1": os.path.join(work, "verify1.md") if todo == "verify2" else None,
                      "verify1By": (job.get("verify1") or {}).get("by"),
                      "commitDate": max([str(c.get("date") or "") for c in job.get("commits") or []] or [""]),
-                     "firmware": find_firmware(job, base)})
+                     "firmware": find_firmware(job, base),
+                     # 수정 전 FW 실행(2026-12-22): firmwareBefore 가 비어 있으면 하지 않는다
+                     "firmwareBefore": prev, "beforeScope": bnums if prev else []})
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0
 

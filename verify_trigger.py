@@ -212,7 +212,7 @@ def copy_file(src, dst):
         raise OSError("복사한 크기가 다름: " + os.path.basename(src))
 
 
-def make_local(base, cwd, job, step, name="qa_base"):
+def make_local(base, cwd, job, step, name="qa_base", device=None, before=False):
     """<cwd>\\<name> 에 이번 작업에 필요한 것만 복사한다. 돌려주는 값은 그 폴더.
     검증1 은 장비마다 폴더를 따로 쓴다(qa_base_<장비>). 동시에 도는 다른 검증1 의 폴더를 지우지 않게."""
     import verify_report
@@ -234,6 +234,24 @@ def make_local(base, cwd, job, step, name="qa_base"):
             copy_file(fw["file"], os.path.join(local, "fw", job["issueKey"], os.path.basename(fw["file"])))
             if fw.get("releaseNote"):
                 copy_file(fw["releaseNote"], os.path.join(local, "fw", job["issueKey"], os.path.basename(fw["releaseNote"])))
+        if before:
+            # 수정 전 FW 실행(2026-12-22): 대상 TC 가 있을 때만, 이 장비가 받는 직전 빌드 하나를 fw_prev 에 둔다.
+            # 못 찾으면 조용히 건너뛴다(검증1 은 수정 FW 로만 돈다).
+            try:
+                work = os.path.join(base, "work", jid)
+                cam = verify_report.direct_numbers(work)
+                want = [n for n in verify_report.before_numbers(work) if n not in cam]
+                prev = verify_report.find_prev_firmware(job, None, device) if want else []
+                files = {}
+                for fw in prev:
+                    name2 = os.path.basename(fw["file"])
+                    copy_file(fw["file"], os.path.join(local, "fw_prev", job["issueKey"], name2))
+                    files[name2] = {"product": fw["product"], "builtAt": fw["builtAt"], "from": fw["from"]}
+                if files:
+                    write_json_atomic(os.path.join(local, "fw_prev", job["issueKey"], "prev.json"), {"files": files})
+            except Exception as e:
+                shutil.rmtree(os.path.join(local, "fw_prev"), ignore_errors=True)
+                print("수정 전 FW 를 준비하지 못해 건너뜀: %s: %s" % (type(e).__name__, str(e)[:160]))
     return local
 
 
@@ -433,7 +451,7 @@ def main():
         return 0
     try:
         folder = "qa_base_" + "".join(c for c in device if c.isalnum() or c == "_") if step == "verify1" and device else "qa_base"
-        local = make_local(base, cwd, job, step, folder)
+        local = make_local(base, cwd, job, step, folder, device=device, before=bool(conf.get("beforeRun")))
         # Claude 가 실제로 읽고 실행하는 것은 로컬 복사본이다. 복사한 뒤의 파일로 한 번 더 확인한다.
         changed = pin_mismatch(local, conf)
         if changed:

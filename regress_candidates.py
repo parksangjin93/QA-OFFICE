@@ -296,7 +296,8 @@ def collect(base, job, work):
             skipped.append({"no": no, "why": "검증1 근거의 실행 폴더에서 이 TC 의 스텝 기록을 찾지 못함"})
             continue
         cases.append({"no": no, "kind": t.get("구분", ""), "procedure": one_line(t.get("절차")), "expected": one_line(t.get("기대 결과(로그 판정)")),
-                      "harness": got[0], "runDir": got[1], "steps": got[2]["steps"]})
+                      "harness": got[0], "runDir": got[1], "steps": got[2]["steps"],
+                      "before": vr.before_label(c.get("before") if isinstance(c.get("before"), dict) else None, c.get("outcome"))})
     return cases, skipped, v1
 
 
@@ -307,7 +308,10 @@ def build(job, cases, answer, v1):
     for c in cases:
         a = ans.get(c["no"]) or {}
         res = {"no": c["no"], "kind": c["kind"], "harness": c["harness"], "runDir": c["runDir"], "name": a.get("name") or "",
-               "purpose": a.get("purpose") or "", "flags": [], "steps": [], "dropped": [], "state": "후보", "why": ""}
+               "purpose": a.get("purpose") or "", "flags": [], "steps": [], "dropped": [], "state": "후보", "why": "",
+               "before": c.get("before") or ""}
+        if c.get("before") == "구분 못 함":
+            res["flags"].append("수정 전에도 통과")
         if not a:
             res.update(state="탈락", why="변환 결과가 없음")
         elif not a.get("use"):
@@ -376,13 +380,13 @@ def to_md(job, items, skipped, meta):
          "# %s 회귀 후보" % (job.get("issueKey") or job.get("id")), "",
          "- 검증1 통과 + 검증2 동의 TC %d건 중 **후보 %d건**, 탈락 %d건" % (len(items) + len(skipped), len(ok), len(items) - len(ok) + len(skipped)),
          "- 기대값은 Claude 가 다시 쓰고, 검증1 때의 실제 출력에 대 봐서 맞는 것만 남겼습니다. 명령은 그대로입니다.",
-         "- 수정 전 펌웨어에서 실패하는지는 확인하지 않았습니다.", "",
-         "## 한눈에 보기", "", "| 번호 | 구분 | 결과 | 판정 스텝 | 주의 | 이름 / 탈락 사유 |", "|---|---|---|---|---|---|"]
+         "- 수정 전 열: 수정 전 펌웨어로도 돌린 TC 만 적힙니다. `수정 확인됨` 은 수정 전 실패 → 수정 후 통과입니다. `-` 는 수정 전에 돌리지 않은 TC 입니다.", "",
+         "## 한눈에 보기", "", "| 번호 | 구분 | 결과 | 수정 전 | 판정 스텝 | 주의 | 이름 / 탈락 사유 |", "|---|---|---|---|---|---|---|"]
     for x in items:
-        L.append("| %s | %s | %s | %d | %s | %s |" % (x["no"], vr.cell(x["kind"]), x["state"], x["judging"], ", ".join(x["flags"]) or "-",
+        L.append("| %s | %s | %s | %s | %d | %s | %s |" % (x["no"], vr.cell(x["kind"]), x["state"], x.get("before") or "-", x["judging"], ", ".join(x["flags"]) or "-",
                                                  vr.cell(x["name"] if x["state"] == "후보" else x["why"])))
     for s in skipped:
-        L.append("| %s | - | 탈락 | 0 | - | %s |" % (s["no"], vr.cell(s["why"])))
+        L.append("| %s | - | 탈락 | - | 0 | - | %s |" % (s["no"], vr.cell(s["why"])))
     L.append("")
     for x in ok:
         L += ["### %s %s" % (x["no"], x["name"]), "- 목적: " + x["purpose"], "- 실행기: %s · 근거 실행: %s" % (
