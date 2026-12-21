@@ -186,7 +186,7 @@ def store_rows(taken):
 
 def build_xvd():
     """승인된 XVD 후보를 회사 PC 실행기(xvd_run.py)용 spec 으로. 랙으로는 보내지 않는다."""
-    cases, skipped = [], []
+    cases, skipped, need_psu = [], [], False
     for st in load_store():
         if st.get("harness") != "xvd":
             continue
@@ -203,7 +203,21 @@ def build_xvd():
                 elif do == "reboot":
                     steps.append({"do": "reboot"})
                 elif do == "setting":
-                    steps.append({"do": "setting", "set": s.get("set") or {}})
+                    d = {"do": "setting", "set": s.get("set") or {}}
+                    if s.get("add"):
+                        d["add"] = s["add"]
+                    steps.append(d)
+                elif do == "psu":
+                    if s.get("restore"):
+                        steps.append({"do": "psu", "restore": True})
+                    elif s.get("volts") is not None:
+                        steps.append({"do": "psu", "volts": float(s["volts"])})
+                    else:
+                        bad = "psu 스텝에 전압 값이 없음(후보를 다시 만들어야 함)"
+                        break
+                    need_psu = True
+                elif do == "sleep":
+                    steps.append({"do": "sleep", "seconds": float(s.get("seconds") or 10)})
                 elif do == "fake_ws":
                     steps.append({"do": "fake_ws", "opts": s.get("opts") or {}})
                 elif do in ("ws_wait", "ws_absent"):
@@ -221,7 +235,10 @@ def build_xvd():
                           "device": st.get("device"), "purpose": c.get("purpose") or "", "flags": c.get("flags") or [], "steps": steps})
     if cases or os.path.isfile(XVD_OUT):
         with open(XVD_OUT, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"_설명": "승인된 XVD-302 회귀 후보(자동 생성). 회사 PC 의 xvd_run.py 로 돈다. 직접 고치지 않는다.", "cases": cases},
+            head = {"_설명": "승인된 XVD-302 회귀 후보(자동 생성). 회사 PC 의 xvd_run.py 로 돈다. 직접 고치지 않는다."}
+            if need_psu:        # psu 스텝이 있으면 전압 변경과, adb 가 끊겼을 때의 ACC 사이클 복구를 허용한다
+                head.update(allow_psu=True, allow_acc=True)
+            json.dump(dict(head, cases=cases),
                       f, ensure_ascii=False, indent=2)
     return cases, skipped
 

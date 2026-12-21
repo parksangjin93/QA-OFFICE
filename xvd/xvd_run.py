@@ -812,6 +812,8 @@ class Runner:
                     ok, note = self.setting_apply(st["set"], add=st.get("add"))
                     changed = changed or bool(self.backed_up)
                     rec["set"] = st["set"]
+                    if st.get("add"):
+                        rec["add"] = st["add"]
                 elif do == "reboot":
                     start, hit = self.reboot()
                     base, ok = start, bool(hit)
@@ -854,6 +856,7 @@ class Runner:
                         note = "" if ok else "출력에 기대 문자열이 없음"
                 elif do == "sleep":
                     time.sleep(float(st["seconds"]))
+                    rec["seconds"] = st["seconds"]
                 elif do in ("tmpfile", "ishell", "push_pull"):
                     ok, note, more = getattr(self, do)(st)
                     rec.update(more)
@@ -864,6 +867,8 @@ class Runner:
                 elif do == "psu":
                     ok, note, more = self.psu(st)
                     rec.update(more)
+                    if st.get("restore"):
+                        rec["restore"] = True
                     self.col.mark(f"TC {cid} 스텝 {no} psu: " + json.dumps(more, ensure_ascii=False)[:600])
                 elif do == "fake_ws":
                     ok, note = self.ws_start(cid, st.get("opts"))

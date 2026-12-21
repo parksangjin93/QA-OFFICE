@@ -46,14 +46,16 @@ def main():
         spec_path = args[args.index("--spec") + 1]
     state_path = os.path.join(HERE, "xvd_state_%s.json" % device)
     with open(spec_path, encoding="utf-8") as f:
-        cases = [c for c in json.load(f).get("cases") or [] if c.get("device") == device]
+        whole = json.load(f)
+    cases = [c for c in whole.get("cases") or [] if c.get("device") == device]
+    allow = dict((k, whole[k]) for k in ("allow_psu", "allow_acc") if whole.get(k))
     if not cases:
         print("이 장비에서 돌릴 회귀 TC 가 없음: " + device)
         return 2
     stamp = time.strftime("%Y%m%d-%H%M%S")
     os.makedirs(os.path.join(HERE, "runs"), exist_ok=True)
     run_spec = os.path.join(HERE, "runs", "%s_%s.json" % (device, stamp))
-    write_json(run_spec, {"cases": cases})
+    write_json(run_spec, dict(allow, cases=cases))
     if lock:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
