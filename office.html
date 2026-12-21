@@ -112,6 +112,7 @@ h1,h2{margin:0}
   </div>
   <section class="panel" style="margin:0 0 14px">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
+    <div id="regPending" style="margin:6px 0 0;font-size:13px"></div>
     <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
@@ -342,6 +343,7 @@ h1,h2{margin:0}
       pipe.appendChild(d);
     });
     renderJobs(data.jobs || []);
+    renderRegPending(data.jobs || []);
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -515,6 +517,29 @@ h1,h2{margin:0}
   $('skel').addEventListener('click', function (e) { if (e.target === $('skel')) closeSkeleton(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSkeleton(); });
 
+  // 회귀 후보 중 승인 안 한 건수. 한 번도 고르지 않은 일감(아직 안 봄)만 눈에 띄게 하고, 고르고 남긴 것은 숫자만 적는다.
+  function regLeft(j) { var r = j.regress; return r ? Math.max(0, (r['후보'] || 0) - (r.approved || 0)) : 0; }
+  function renderRegPending(jobs) {
+    var box = $('regPending'); box.textContent = '';
+    var fresh = jobs.filter(function (j) { return regLeft(j) && !j.regress.approved; }), kept = jobs.filter(function (j) { return regLeft(j) && j.regress.approved; });
+    var sum = function (l) { return l.reduce(function (n, j) { return n + regLeft(j); }, 0); };
+    if (!fresh.length && !kept.length) return;
+    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '승인 안 한 회귀 후보 ' + (sum(fresh) + sum(kept)) + '건'; box.appendChild(t);
+    if (fresh.length) {
+      var f = document.createElement('span'); f.style.cssText = 'margin-left:8px;color:#b54708;font-weight:600';
+      f.textContent = '아직 안 고른 일감 ' + fresh.length + '개 (' + sum(fresh) + '건): '; box.appendChild(f);
+      fresh.forEach(function (j, i) {
+        var a = document.createElement('a'); a.textContent = (j.issueKey || j.id) + ' ' + regLeft(j) + '건'; a.href = '/regress?id=' + encodeURIComponent(j.id);
+        a.style.cssText = 'color:#b54708;margin-right:8px'; a.onclick = function (ev) { ev.preventDefault(); openSkeleton(j.id, j.issueKey || j.id, 'regress'); };
+        box.appendChild(a);
+      });
+    }
+    if (kept.length) {
+      var k = document.createElement('span'); k.style.cssText = 'margin-left:8px;opacity:.7';
+      k.textContent = '고르고 남긴 것 ' + sum(kept) + '건 (' + kept.map(function (j) { return j.issueKey || j.id; }).join(', ') + ')'; box.appendChild(k);
+    }
+  }
+
   // XVD 회귀: 승인된 회귀 TC 를 회사 PC 장비에서 돌리는 버튼과 마지막 결과
   function renderXvdRegress(list) {
     var box = $('xvdReg'); box.textContent = '';
@@ -591,10 +616,10 @@ h1,h2{margin:0}
       td(j.draft ? jobChip(j.draft, j.draft === '게시 완료' || j.draft === '보관됨' ? 'ok' : 'wait') : jobChip('—', 'none'));
       var now = td(String(j.now || '')); now.style.fontWeight = '600'; now.style.whiteSpace = 'nowrap';
       if (j.regress) {
-        var rg = document.createElement('a'); rg.textContent = j.regress.approved ? '회귀 반영 ' + j.regress.approved + ' / 후보 ' + (j.regress['후보'] || 0) : '회귀 후보 ' + (j.regress['후보'] || 0); rg.href = '/regress?id=' + encodeURIComponent(j.id);
+        var rg = document.createElement('a'); rg.textContent = j.regress.approved ? '회귀 반영 ' + j.regress.approved + ' / 후보 ' + (j.regress['후보'] || 0) : '회귀 후보 ' + (j.regress['후보'] || 0); if (regLeft(j)) rg.textContent += ' · 승인 안 함 ' + regLeft(j); rg.href = '/regress?id=' + encodeURIComponent(j.id);
         rg.onclick = (function (id, key) { return function (ev) { ev.preventDefault(); openSkeleton(id, key, 'regress'); }; })(j.id, j.issueKey || j.id);
         rg.title = '검증을 통과한 TC 가운데 회귀 시험으로 쓸 수 있는 후보입니다. 아직 회귀 시트에는 들어가지 않았습니다.';
-        rg.style.cssText = 'margin-left:8px;font-weight:400'; now.appendChild(rg);
+        rg.style.cssText = 'margin-left:8px;font-weight:400'; if (regLeft(j) && !j.regress.approved) { rg.style.color = '#b54708'; rg.style.fontWeight = '600'; } now.appendChild(rg);
       }
       var rm = document.createElement('button'); rm.type = 'button'; rm.textContent = '삭제'; rm.title = '현황판에서 지웁니다(작업 파일은 검토함 archive\\jobs 로 옮김)';
       rm.style.cssText = 'float:right;margin-left:8px;border:1px solid #d8d2c4;color:#8a8172;background:transparent;border-radius:8px;padding:0 8px;font:inherit;font-size:12px;cursor:pointer';
