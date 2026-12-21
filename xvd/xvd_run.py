@@ -257,7 +257,8 @@ def pdu(name, args=None, url=None):
 def acc_set(on):
     st = json.loads(pdu("power_status"), strict=False)
     ch = next(c for c in st["ch"] if c["n"] == ACC_CH)
-    if ACC_ALIAS not in ch.get("alias", ""):
+    # 별칭은 띄어쓰기·대소문자를 빼고 대조한다(2026-12-21: CoTerm 별칭이 'OBDPRO' 로 바뀌어 'OBD PRO' 와 안 맞아 acc_cycle 이 거부됐다)
+    if ACC_ALIAS.replace(" ", "").upper() not in ch.get("alias", "").replace(" ", "").upper():
         raise RuntimeError(f"CH{ACC_CH} 별칭이 '{ch.get('alias')}' (기대 '{ACC_ALIAS}') -> ACC 를 건드리지 않음")
     for _ in range(3):
         pdu("pdu_set", {"ch": ACC_CH, "on": bool(on)})
