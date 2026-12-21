@@ -212,6 +212,54 @@ def copy_file(src, dst):
         raise OSError("복사한 크기가 다름: " + os.path.basename(src))
 
 
+def cache_firmware(fw, job, keep=5):
+    """검증1 이 올릴 수정 FW 를 제품별 보관 폴더에 복사해 둔다(최근 keep 개). 다음 일감의 수정 전 FW 로 쓴다.
+    카탈로그·빌드 폴더가 정리돼도 남는다. 실패해도 검증에는 영향이 없다."""
+    import re
+    import verify_report
+    folder = os.path.join(verify_report.FW_CACHE, re.sub(r"[^A-Za-z0-9_-]", "", str(fw.get("product") or "")))
+    name = os.path.basename(fw["file"])
+    dst = os.path.join(folder, name)
+    if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(fw["file"])):
+        copy_file(fw["file"], dst)
+    write_json_atomic(dst + ".json", {"product": fw.get("product"), "builtAt": fw.get("builtAt"), "from": os.path.basename(os.path.dirname(fw["file"])),
+                                      "issueKey": job.get("issueKey"), "sha": job.get("sha"), "branch": job.get("branch"), "cachedAt": now_iso()})
+    metas = []
+    for n in os.listdir(folder):
+        if n.lower().endswith(".img"):
+            try:
+                metas.append((str(load_json(os.path.join(folder, n + ".json")).get("builtAt") or ""), n))
+            except Exception:
+                metas.append(("", n))
+    # XVD 는 XT·VZ 가 한 제품 폴더에 섞이지 않게 계열별로 센다
+    for fam in (True, False):
+        mine = sorted(m for m in metas if ("_VZ_" in m[1].upper()) == fam)
+        for _, n in mine[:-keep]:
+            for p in (os.path.join(folder, n), os.path.join(folder, n + ".json")):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
+def note_tag_builds(job):
+    """태그 빌드 제품(XVM508)은 받은 폴더가 7일 지나면 비워진다. 지금 있는 빌드의 이름과 만든 시각을 적어 둔다(이미지는 복사하지 않는다)."""
+    import verify_report
+    for product in job.get("products") or []:
+        if product not in verify_report.TAG_BUILD_PRODUCTS:
+            continue
+        path = os.path.join(verify_report.FW_CACHE, product, "seen.json")
+        try:
+            seen = load_json(path)
+        except Exception:
+            seen = {}
+        for e in os.scandir(verify_report.TAG_BUILD_DIR):
+            if e.name.lower().endswith(".img") and e.name.upper().startswith(product.upper() + "_") and e.name not in seen:
+                seen[e.name] = datetime.fromtimestamp(e.stat().st_mtime, verify_report.KST).replace(microsecond=0).isoformat()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_json_atomic(path, seen)
+
+
 def make_local(base, cwd, job, step, name="qa_base", device=None, before=False):
     """<cwd>\\<name> 에 이번 작업에 필요한 것만 복사한다. 돌려주는 값은 그 폴더.
     검증1 은 장비마다 폴더를 따로 쓴다(qa_base_<장비>). 동시에 도는 다른 검증1 의 폴더를 지우지 않게."""
@@ -232,23 +280,36 @@ def make_local(base, cwd, job, step, name="qa_base", device=None, before=False):
     if step == "verify1" and job.get("issueKey"):
         for fw in verify_report.find_firmware(job):
             copy_file(fw["file"], os.path.join(local, "fw", job["issueKey"], os.path.basename(fw["file"])))
+            if before:
+                try:
+                    cache_firmware(fw, job)
+                except Exception as e:
+                    print("수정 FW 를 보관하지 못함(검증은 계속): %s: %s" % (type(e).__name__, str(e)[:160]))
             if fw.get("releaseNote"):
                 copy_file(fw["releaseNote"], os.path.join(local, "fw", job["issueKey"], os.path.basename(fw["releaseNote"])))
         if before:
             # 수정 전 FW 실행(2026-12-22): 대상 TC 가 있을 때만, 이 장비가 받는 직전 빌드 하나를 fw_prev 에 둔다.
             # 못 찾으면 조용히 건너뛴다(검증1 은 수정 FW 로만 돈다).
             try:
+                note_tag_builds(job)
+            except Exception as e:
+                print("태그 빌드 목록을 적지 못함(검증은 계속): %s: %s" % (type(e).__name__, str(e)[:160]))
+            try:
                 work = os.path.join(base, "work", jid)
                 cam = verify_report.direct_numbers(work)
                 want = [n for n in verify_report.before_numbers(work) if n not in cam]
                 prev = verify_report.find_prev_firmware(job, None, device) if want else []
+                # known: 이 커밋보다 먼저 만들어진 빌드의 버전 목록. 장비에 이 중 하나가 있으면 FW 를 바꾸지 않고 수정 전 실행을 한다.
+                known = [{"product": c["product"], "version": c["version"], "builtAt": c["builtAt"], "from": c["from"]}
+                         for c in (verify_report.before_candidates(job, device) if want else [])]
                 files = {}
                 for fw in prev:
                     name2 = os.path.basename(fw["file"])
                     copy_file(fw["file"], os.path.join(local, "fw_prev", job["issueKey"], name2))
                     files[name2] = {"product": fw["product"], "builtAt": fw["builtAt"], "from": fw["from"]}
-                if files:
-                    write_json_atomic(os.path.join(local, "fw_prev", job["issueKey"], "prev.json"), {"files": files})
+                if files or known:
+                    os.makedirs(os.path.join(local, "fw_prev", job["issueKey"]), exist_ok=True)
+                    write_json_atomic(os.path.join(local, "fw_prev", job["issueKey"], "prev.json"), {"files": files, "known": known})
             except Exception as e:
                 shutil.rmtree(os.path.join(local, "fw_prev"), ignore_errors=True)
                 print("수정 전 FW 를 준비하지 못해 건너뜀: %s: %s" % (type(e).__name__, str(e)[:160]))

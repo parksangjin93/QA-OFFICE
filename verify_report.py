@@ -74,6 +74,12 @@ BEFORE_KINDS = ("원래 증상 재현", "정상 경로")
 BEFORE_OUTCOMES = ("통과", "실패", "확인 필요", "미실행")
 # 수정 전 FW 실행을 하지 않는 제품: XVM508 은 롤백 방지가 있고 태그 빌드뿐이라 직전 빌드로 내릴 수 없다.
 NO_BEFORE_PRODUCTS = ("XVM508",)
+# 수정 전 실행을 어떤 FW 로 했는지(2026-12-22). 장비에 있던 빌드가 이 커밋보다 먼저 만들어진 것이면 FW 를 바꾸지 않고 먼저 돌린다.
+# 장비에 있던 빌드가 커밋보다 이만큼 넘게 오래됐으면 쓰지 않는다(그 사이 다른 수정이 많이 섞여 비교가 흐려진다). 그때는 직전 빌드를 올린다.
+BEFORE_MAX_AGE_DAYS = 14
+BEFORE_FROM = ("장비에 있던 빌드", "직전 빌드 설치")
+# 검증1 이 올린 수정 FW 를 제품별로 몇 개 보관해 두는 곳(verify_trigger 가 채운다). 빌드 폴더가 정리돼도 직전 빌드를 찾을 수 있다.
+FW_CACHE = os.environ.get("QA_FW_CACHE") or os.path.join(os.path.expanduser("~"), ".qa-verify", "fw_cache")
 LABEL = {"verify1": "검증1 (기기 검증)", "verify2": "검증2 (반대 검증)"}
 
 
@@ -254,6 +260,8 @@ def check(step, res, numbers, job, camera=()):
         errs.append("fwBefore(수정 전 FW 로 돌릴 때 장비에서 읽은 버전)가 비어 있습니다")
     if step == "verify1" and any_before and str(res.get("fwBefore") or "").strip() == str(res.get("fw") or "").strip():
         errs.append("fwBefore 와 fw 가 같습니다. 수정 전 FW 와 수정 FW 는 버전이 달라야 합니다")
+    if step == "verify1" and res.get("fwBeforeFrom") not in (None, "") + BEFORE_FROM:
+        errs.append("fwBeforeFrom 은 %s 중 하나여야 합니다" % " / ".join(BEFORE_FROM))
     if step == "verify2":
         # points: 초안 뼈대 요약표에 들어가는 TC 별 요점(2026-12-18). tc.md 의 모든 TC 에 하나씩.
         pts = res.get("points")
@@ -289,7 +297,7 @@ def to_markdown(step, job, res, counts, at):
         lines.append("- 펌웨어: %s" % res["fw"])
     has_before = any(isinstance(c.get("before"), dict) for c in res["cases"])
     if has_before:
-        lines.append("- 수정 전 펌웨어: %s" % (res.get("fwBefore") or "기록 없음"))
+        lines.append("- 수정 전 펌웨어: %s%s" % (res.get("fwBefore") or "기록 없음", " (%s)" % res["fwBeforeFrom"] if res.get("fwBeforeFrom") else ""))
     lines.append("- 결과: " + " · ".join("%s %d" % (k, counts.get(k, 0)) for k in OUTCOMES[step]))
     if counts.get(DIRECT):
         lines.append("- 검증1 대상 아님(→ 직접 시험): %d건" % counts[DIRECT])
@@ -426,6 +434,119 @@ def _device_product(device, product):
     return not device or re.sub(r"[^a-z0-9]", "", str(product).lower()) == re.sub(r"[^a-z0-9]", "", str(device).lower())
 
 
+def fw_version(product, name):
+    """이미지 파일 이름 -> 장비가 보여 주는 버전. XVD-302_dc8d61_261217.img -> dc8d61_261217, IX3000_X834.5.img -> X834.5"""
+    stem = name[:-4] if name.lower().endswith(".img") else name
+    for pre in ("XVD-302_", str(product).upper() + "_"):
+        if stem.upper().startswith(pre.upper()):
+            return stem[len(pre):]
+    return stem
+
+
+def before_candidates(job, device=None):
+    """이 일감의 커밋 시각보다 먼저 만들어진 같은 제품·같은 계열 빌드 전부. 찾기만 한다.
+    커밋보다 먼저 끝난 빌드라 이 커밋은 들어 있지 않다. XVM508 도 넣는다(내려 올리지는 못해도 장비에 있던 빌드인지 가리는 데 쓴다)."""
+    when = _commit_time(job)
+    if when is None or not job.get("issueKey"):
+        return []
+    products = [str(p) for p in job.get("products") or []]
+    vz = "_vz" in str(job.get("branch") or "").lower()
+    mine = set(str(job.get(k) or "")[:6].lower() for k in ("sha", "fwSha")) - set([""])
+    want_x = {"xvd302_xt": False, "xvd302_vz": True}.get(str(device or "").lower())
+    out = []
+
+    def add(product, path, t, src, size=None):
+        name = os.path.basename(path)
+        if any(m in name.lower() for m in mine) or not t < when:
+            return
+        out.append({"product": product, "version": fw_version(product, name), "file": path, "t": t,
+                    "sizeMB": round((os.path.getsize(path) if size is None else size) / 1048576),
+                    "builtAt": t.replace(microsecond=0).isoformat(), "from": src})
+
+    if any(p.startswith("XVD-302") for p in products):
+        try:
+            names = os.listdir(XVD_ARTIFACTS)
+        except OSError:
+            names = []
+        for d in names:
+            m = re.match(r"^(\d{8}_\d{6})_(VZ_)?([0-9a-f]{6})_\d{6}_p\d+$", d)
+            if not m or bool(m.group(2)) != vz or m.group(3) in mine:
+                continue
+            t = datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=KST)
+            if not t < when:
+                continue
+            folder = os.path.join(XVD_ARTIFACTS, d, "FW")
+            try:
+                imgs = sorted(os.listdir(folder))
+            except OSError:
+                continue
+            for name in imgs:
+                if not (name.startswith("XVD-302_") and name.endswith(".img")):
+                    continue
+                is_x = name[:-4].endswith("X")
+                if want_x is not None and is_x != want_x:
+                    continue
+                add("XVD-302X" if is_x else "XVD-302", os.path.join(folder, name), t, d)
+    for product in products:
+        if product.startswith("XVD-302") or not _device_product(device, product):
+            continue
+        root = FW_ROOTS.get(product)
+        folders = []
+        if root:
+            try:
+                folders = [e.path for e in os.scandir(root) if e.is_dir()]
+            except OSError:
+                folders = []
+        elif product in TAG_BUILD_PRODUCTS:
+            folders = [TAG_BUILD_DIR]
+        for folder in folders:
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            for e in entries:
+                if e.name.lower().endswith(".img") and e.name.upper().startswith(product.upper() + "_"):
+                    st = e.stat()
+                    add(product, e.path, datetime.fromtimestamp(st.st_mtime, KST), os.path.basename(folder), st.st_size)
+    # 태그 빌드 제품(XVM508): 받은 폴더는 7일 지나면 비워지므로, 본 적 있는 빌드의 이름·시각을 적어 둔 목록도 본다(이미지는 없다)
+    for product in products:
+        if product not in TAG_BUILD_PRODUCTS:
+            continue
+        try:
+            seen = load_json(os.path.join(FW_CACHE, product, "seen.json"))
+        except (OSError, ValueError):
+            seen = {}
+        for name, at in sorted(seen.items()):
+            try:
+                t = datetime.fromisoformat(at)
+            except ValueError:
+                continue
+            if not any(o["product"] == product and o["version"] == fw_version(product, name) for o in out):
+                add(product, name, t if t.tzinfo else t.replace(tzinfo=KST), "본 적 있는 태그 빌드", 0)
+    # 보관해 둔 이미지: 빌드 폴더에서 지워진 것도 여기 남아 있을 수 있다
+    for product in products:
+        folder = os.path.join(FW_CACHE, re.sub(r"[^A-Za-z0-9_-]", "", product))
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".img"))
+        except OSError:
+            continue
+        for name in names:
+            try:
+                meta = load_json(os.path.join(folder, name + ".json"))
+                t = datetime.fromisoformat(meta["builtAt"])
+            except (OSError, ValueError, KeyError):
+                continue
+            if product.startswith("XVD-302"):
+                is_x = name[:-4].endswith("X")
+                if ("_VZ_" in name.upper()) != vz or (want_x is not None and is_x != want_x) or (product == "XVD-302X") != is_x:
+                    continue
+            elif not _device_product(device, product):
+                continue
+            if not any(o["product"] == product and o["version"] == fw_version(product, name) for o in out):
+                add(product, os.path.join(folder, name), t if t.tzinfo else t.replace(tzinfo=KST), "보관: " + str(meta.get("from") or ""))
+    return out
+
+
 def find_prev_firmware(job, base=None, device=None, local_only=False):
     """수정 전 FW: 이 일감의 커밋 시각보다 먼저 만들어진 같은 제품·같은 계열의 빌드 중 가장 최근 것. 찾기만 한다.
 
@@ -451,69 +572,49 @@ def find_prev_firmware(job, base=None, device=None, local_only=False):
         return out
     if local_only:
         return []
-    when = _commit_time(job)
-    if when is None:
+    best = {}
+    for c in before_candidates(job, device):
+        if c["product"] in NO_BEFORE_PRODUCTS:
+            continue
+        k = "XVD" if c["product"].startswith("XVD-302") else c["product"]
+        if k not in best or c["t"] > best[k][0]["t"]:
+            best[k] = [c]
+        elif c["t"] == best[k][0]["t"] and c["from"] == best[k][0]["from"]:
+            best[k].append(c)                 # XVD 한 빌드 폴더의 X / X 아닌 이미지
+    return [dict((kk, v) for kk, v in c.items() if kk not in ("t", "version")) for cs in best.values() for c in cs]
+
+
+def known_before(job, base):
+    """로컬 검토함 복사본의 fw_prev\\<일감>\\prev.json 에 적어 둔 '이 커밋보다 먼저 만들어진 빌드' 목록."""
+    try:
+        return load_json(os.path.join(base, "fw_prev", str(job.get("issueKey")), "prev.json")).get("known") or []
+    except (OSError, ValueError):
         return []
-    products = [str(p) for p in job.get("products") or []]
-    out = []
-    if any(p.startswith("XVD-302") for p in products):
-        vz = "_vz" in str(job.get("branch") or "").lower()
-        mine = set(str(job.get(k) or "")[:6].lower() for k in ("sha", "fwSha")) - set([""])
-        best = None
-        try:
-            names = os.listdir(XVD_ARTIFACTS)
-        except OSError:
-            return []
-        for d in names:
-            m = re.match(r"^(\d{8}_\d{6})_(VZ_)?([0-9a-f]{6})_\d{6}_p\d+$", d)
-            if not m or bool(m.group(2)) != vz or m.group(3) in mine:
-                continue
-            t = datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=KST)
-            if t < when and (best is None or t > best[0]):
-                best = (t, d)
-        if not best:
-            return []
-        folder = os.path.join(XVD_ARTIFACTS, best[1], "FW")
-        want_x = {"xvd302_xt": False, "xvd302_vz": True}.get(str(device or "").lower())
-        try:
-            names = sorted(os.listdir(folder))
-        except OSError:
-            return []
-        for name in names:
-            if not (name.startswith("XVD-302_") and name.endswith(".img")):
-                continue
-            is_x = name[:-4].endswith("X")
-            if want_x is not None and is_x != want_x:
-                continue
-            p = os.path.join(folder, name)
-            out.append({"product": "XVD-302X" if is_x else "XVD-302", "file": p, "sizeMB": round(os.path.getsize(p) / 1048576),
-                        "builtAt": best[0].replace(microsecond=0).isoformat(), "from": best[1]})
-        return out
-    for product in products:
-        root = FW_ROOTS.get(product)
-        if not root or product in NO_BEFORE_PRODUCTS or not _device_product(device, product):
-            continue
-        best = None
-        try:
-            folders = [e.path for e in os.scandir(root) if e.is_dir()]
-        except OSError:
-            continue
-        for folder in folders:
+
+
+def before_on_device(job, base, version):
+    """장비에 지금 있는 버전을 수정 전 FW 로 써도 되는지. 그 버전의 빌드가 이 커밋보다 먼저 만들어진 것으로 확인될 때만 된다."""
+    v = str(version or "").strip()
+    for pre in ["XVD-302_"] + [str(p).upper() + "_" for p in job.get("products") or []]:
+        if v.upper().startswith(pre.upper()):
+            v = v[len(pre):]
+    if not v:
+        return {"usable": False, "why": "버전이 비어 있음"}
+    mine = set(str(job.get(k) or "")[:6].lower() for k in ("sha", "fwSha")) - set([""])
+    if any(m in v.lower() for m in mine):
+        return {"usable": False, "why": "장비에 이미 이 일감의 수정 FW 가 있음"}
+    when = _commit_time(job)
+    for k in known_before(job, base):
+        if str(k.get("version") or "").lower() == v.lower():
             try:
-                entries = list(os.scandir(folder))
-            except OSError:
-                continue
-            for e in entries:
-                if not (e.name.lower().endswith(".img") and e.name.upper().startswith(product.upper() + "_")):
-                    continue
-                t = datetime.fromtimestamp(e.stat().st_mtime, KST)
-                if t < when and (best is None or t > best[0]):
-                    best = (t, e.path, e.stat().st_size)
-        if best:
-            out.append({"product": product, "file": best[1], "sizeMB": round(best[2] / 1048576),
-                        "builtAt": best[0].replace(microsecond=0).isoformat(),
-                        "from": os.path.basename(os.path.dirname(best[1]))})
-    return out
+                age = (when - datetime.fromisoformat(k["builtAt"])).days if when else 0
+            except (KeyError, ValueError, TypeError):
+                age = 0
+            if age > BEFORE_MAX_AGE_DAYS:
+                return {"usable": False, "why": "장비에 있던 빌드가 커밋보다 %d일 앞선 것이라 쓰지 않음(%d일까지)" % (age, BEFORE_MAX_AGE_DAYS)}
+            return {"usable": True, "version": v, "builtAt": k.get("builtAt"), "from": k.get("from"),
+                    "why": "이 커밋보다 먼저 만들어진 빌드(%s, %s)" % (k.get("builtAt"), k.get("from"))}
+    return {"usable": False, "why": "이 버전이 커밋보다 먼저 만들어진 빌드인지 확인할 수 없음(빌드 목록에 없음)"}
 
 
 def cmd_list(base):
@@ -542,6 +643,7 @@ def cmd_list(base):
         except OSError:
             bnums = []
         prev = find_prev_firmware(job, base, local_only=True) if todo == "verify1" else []
+        known = known_before(job, base) if todo == "verify1" else []
         rows.append({"job": job.get("id"), "issueKey": job.get("issueKey"), "products": job.get("products"),
                      "branch": job.get("branch"), "sha": str(job.get("sha"))[:8],
                      "fwSha": str(job.get("fwSha"))[:8] if job.get("fwSha") else None, "todo": todo,
@@ -553,7 +655,9 @@ def cmd_list(base):
                      "commitDate": max([str(c.get("date") or "") for c in job.get("commits") or []] or [""]),
                      "firmware": find_firmware(job, base),
                      # 수정 전 FW 실행(2026-12-22): firmwareBefore 가 비어 있으면 하지 않는다
-                     "firmwareBefore": prev, "beforeScope": bnums if prev else []})
+                     # beforeOnDevice: 장비에 지금 이 버전 중 하나가 있으면 FW 를 바꾸지 않고 수정 전 실행을 먼저 한다(--before-check)
+                     "firmwareBefore": prev, "beforeOnDevice": [k.get("version") for k in known],
+                     "beforeScope": bnums if (prev or known) else []})
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0
 
@@ -569,6 +673,7 @@ def main():
     ap.add_argument("--result")
     ap.add_argument("--skip", action="store_true", help="이 작업은 기기 검증을 하지 않는다")
     ap.add_argument("--why", default="")
+    ap.add_argument("--before-check", metavar="버전", help="장비의 지금 버전을 수정 전 FW 로 써도 되는지 본다(--job 과 함께)")
     args = ap.parse_args()
     base = args.base.rstrip("\\/")
     if not os.path.isdir(os.path.join(base, "queue")):
@@ -576,6 +681,17 @@ def main():
         return 2
     if args.list:
         return cmd_list(base)
+    if args.job and args.before_check is not None:
+        if not re.match(r"^[A-Za-z0-9._-]+$", args.job):
+            print("작업 id 형식이 아닙니다")
+            return 2
+        try:
+            job = load_json(os.path.join(base, "queue", args.job + ".json"))
+        except FileNotFoundError:
+            print("그런 작업이 없습니다: " + args.job)
+            return 2
+        print(json.dumps(before_on_device(job, base, args.before_check), ensure_ascii=False))
+        return 0
     if args.job and args.skip:
         args.step = args.step or "verify1"
     if not args.job or not args.step or not (args.start or args.result or args.skip):

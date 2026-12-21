@@ -164,7 +164,7 @@ def build(job, tcs, v1, v2):
     has_before = any(isinstance(c.get("before"), dict) for c in c1.values())
     if has_before:
         L.append("수정 전 열: 같은 TC 를 수정 전 펌웨어(%s)로 돌린 결과입니다. 수정 전 실패 → 수정 후 통과여야 TC 가 이번 수정을 잡는 것입니다." % (
-            v1.get("fwBefore") or "버전 기록 없음"))
+            (v1.get("fwBefore") or "버전 기록 없음") + (", " + v1["fwBeforeFrom"] if v1.get("fwBeforeFrom") else "")))
         L.append("")
     L.append("| 번호 | 구분 | 분류 | %s검증1 | 검증2 | 요점 | 실제 나온 값 | 직접 시험 결과 |" % ("수정 전 | " if has_before else ""))
     L.append("|---|---|---|---|---|---|---|---|" + ("---|" if has_before else ""))

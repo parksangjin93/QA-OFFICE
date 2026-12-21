@@ -65,13 +65,21 @@
 - 대상 장비 제품에 맞는 파일만 올린다.
 - 결과의 fw 에는 로그에서 읽은 실제 버전을 적는다.
 
-5-1. 수정 전 FW 로 먼저 돌리기 (2026-12-22 사용자 지시. --list 의 firmwareBefore 와 beforeScope 가 둘 다 비어 있지 않을 때만 한다)
+5-1. 수정 전 FW 로 먼저 돌리기 (2026-12-22 사용자 지시. --list 의 beforeScope 가 비어 있지 않을 때만 한다)
 - 목적: TC 가 이번 수정을 실제로 잡는지 본다. 수정 전 FW 에서는 실패하고 수정 FW 에서는 통과해야 한다.
-- firmwareBefore 는 이 일감의 커밋보다 먼저 만들어진 같은 제품의 가장 최근 빌드다(fw_prev\<일감 번호>\ 에 있다). 이 커밋은 들어 있지 않다. 바로 앞 커밋의 빌드라는 보장은 없다.
-- 순서: 백업 → firmwareBefore 설치 → 버전 확인 → beforeScope 의 TC 만 실행 → 5번대로 수정 FW 설치 → scope 전체 실행. 끝나면 장비에는 수정 FW 가 남는다.
-  - 설치 방법과 멈춤 조건은 5번과 같다. 대상 장비 제품에 맞는 파일만 올린다.
-  - 장비의 지금 버전이 이미 firmwareBefore 와 같으면 설치하지 않고 바로 돌린다.
-  - 설치 뒤 장비 버전이 firmwareBefore 파일 이름의 버전과 맞는지 본다. 수정 FW 버전과 같으면 수정 전 실행을 하지 않는다.
+- 수정 전 FW 는 둘 중 하나다. (가)를 먼저 보고, 안 되면 (나), 그것도 안 되면 수정 전 실행을 하지 않는다.
+  (가) 장비에 지금 있는 빌드. FW 를 바꾸지 않고 그대로 돌린다.
+    - 백업한 뒤 장비 버전을 읽고 `python verify_report.py --job <id> --before-check "<장비 버전>"` 을 돌린다.
+    - 출력이 "usable": true 일 때만 쓴다. 그 버전의 빌드가 이 일감의 커밋보다 먼저 만들어진 것으로 확인됐다는 뜻이다(이 커밋은 들어 있지 않다).
+    - false 면 쓰지 않는다. 스스로 판단해 쓰지 않는다(장비에 이미 수정 FW 가 있거나, 어느 빌드인지 모르는 경우다).
+    - 결과에 "fwBeforeFrom": "장비에 있던 빌드" 를 적는다.
+  (나) 직전 빌드 설치. --list 의 firmwareBefore 가 비어 있지 않을 때만 한다(fw_prev\<일감 번호>\ 에 있다).
+    - firmwareBefore 는 이 일감의 커밋보다 먼저 만들어진 같은 제품의 가장 최근 빌드다. 바로 앞 커밋의 빌드라는 보장은 없다.
+    - 설치 방법과 멈춤 조건은 5번과 같다. 대상 장비 제품에 맞는 파일만 올린다.
+    - 설치 뒤 장비 버전이 firmwareBefore 파일 이름의 버전과 맞는지 본다. 수정 FW 버전과 같으면 수정 전 실행을 하지 않는다.
+    - 결과에 "fwBeforeFrom": "직전 빌드 설치" 를 적는다.
+  - 둘 다 안 되면(usable false 이고 firmwareBefore 도 비어 있음) beforeScope 전부 before 를 미실행 + note 에 --before-check 의 why 를 적는다.
+- 순서: 백업 → (가) 또는 (나) → beforeScope 의 TC 만 실행 → 5번대로 수정 FW 설치 → scope 전체 실행. 끝나면 장비에는 수정 FW 가 남는다.
 - beforeScope 에 없는 TC 는 수정 전 FW 로 돌리지 않는다. beforeScope 의 TC 는 수정 FW 에서 쓸 것과 같은 spec·같은 절차로 돌린다.
 - 판정 기준은 3번과 같다. 수정 전 FW 라고 기준을 바꾸지 않는다. 기대한 줄이 안 나와 실패하는 것이 정상이다. 실패를 통과나 확인 필요로 고쳐 적지 않는다.
 - 결과는 그 TC 의 cases 항목 안에 before 로 적는다: "before": {"outcome": "통과|실패|확인 필요|미실행", "evidence": "...", "actual": "...", "note": "..."}
@@ -83,7 +91,7 @@
   - 수정 전 FW 로 올린 뒤 장비가 부팅하지 못한다: 원복 이미지가 아니라 수정 FW 를 한 번 올려 본다. 부팅하면 beforeScope 전부 before 미실행 + note "직전 빌드 부팅 실패" 로 적고 계속한다. 수정 FW 도 부팅하지 못하면 7번의 원복 절차로 간다.
   - 일부 TC 만 못 돌렸으면 그 TC 만 미실행 + 이유.
 - 수정 전 실행이 끝나면 bench_fwswap.py check 로 설정이 시작 전과 같은지 보고, 다르면 수정 FW 를 올리기 전에 멈춘다.
-- summary 에 "수정 전 FW: <버전> (<firmwareBefore 의 from>) · 수정 확인됨 n · 수정 전에도 통과 n · 그대로 실패 n · 못 돌림 n" 을 적는다.
+- summary 에 "수정 전 FW: <버전> (<장비에 있던 빌드 | 직전 빌드 설치>, <--before-check 또는 firmwareBefore 의 from>) · 수정 확인됨 n · 수정 전에도 통과 n · 그대로 실패 n · 못 돌림 n" 을 적는다.
 
 6. 순서와 안전
 - python verify_report.py --job <id> --step verify1 --start --by <실행자 이름>
