@@ -1,0 +1,37 @@
+{"cases": [
+  {"id": "TC05", "name": "TC-05 imx307 보드 재부팅 시 tp2855 경로 안 탐", "steps": [
+    {"do": "reboot"},
+    {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"},
+    {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"},
+    {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 readable again after"},
+    {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90}
+  ]},
+  {"id": "TC06", "name": "TC-06 부팅 후 5분 Cam0 vloss 0줄", "steps": [
+    {"do": "reboot"},
+    {"do": "sleep", "seconds": 300},
+    {"do": "absent", "pattern": "Cam0 vloss"}
+  ]},
+  {"id": "TC10", "name": "TC-10 reboot 10회 반복", "steps": [
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90},
+    {"do": "reboot"}, {"do": "sleep", "seconds": 30},
+    {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"}, {"do": "absent", "pattern": "media_server-vloss\\[cam0\\]: tp2855 read failed:"}, {"do": "absent", "pattern": "media_server-vloss: tp2850 decode-table write refused:"}, {"do": "wait", "pattern": "media_server: cam0 started 1920x1080", "timeout": 90}
+  ]}
+]}

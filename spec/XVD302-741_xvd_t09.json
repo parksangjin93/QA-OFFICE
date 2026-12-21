@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {"id": "T09", "name": "TC-09 reboot 후 ps(adbd 줄) / echo ok", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "shell", "cmd": "ps | grep '[a]dbd'"},
+      {"do": "shell", "cmd": "echo ok"}
+    ]}
+  ]
+}

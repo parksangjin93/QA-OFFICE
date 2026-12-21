@@ -1,0 +1,103 @@
+﻿{
+    "cases":  [
+                  {
+                      "name":  "TC-07 범위 밖 값 39/201 처리",
+                      "id":  "T07",
+                      "steps":  [
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "100"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=100",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "RecorderFWVersion",
+                                        "timeout":  120,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"
+                                    },
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "39"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=39",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "RecorderFWVersion",
+                                        "timeout":  120,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"
+                                    },
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "201"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=201",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "RecorderFWVersion",
+                                        "timeout":  120,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"
+                                    }
+                                ]
+                  }
+              ]
+}

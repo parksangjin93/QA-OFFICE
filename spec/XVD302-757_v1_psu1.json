@@ -1,0 +1,13 @@
+{
+  "allow_acc": true,
+  "allow_psu": true,
+  "cases": [
+    {"id": "V01", "name": "TC-01/TC-02 ACC off(11.5V) -> 복귀, POWER MODE 줄 (장비가 시작 때 Guard 라 wait 대신 sleep, 판정은 syslog)", "steps": [
+      {"do": "shell", "cmd": "cat /version; uptime", "expect": "VERSION=6846be_261221"},
+      {"do": "psu", "volts": 11.5},
+      {"do": "sleep", "seconds": 90},
+      {"do": "psu", "restore": true},
+      {"do": "sleep", "seconds": 90}
+    ]}
+  ]
+}

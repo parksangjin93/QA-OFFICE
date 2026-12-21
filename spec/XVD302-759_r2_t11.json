@@ -1,0 +1,376 @@
+{
+ "allow_psu": true,
+ "cases": [
+  {
+   "id": "T11_01",
+   "name": "TC-11 150 설정 Guard 진입·해제 1/20",
+   "steps": [
+    {
+     "add": {
+      "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+     },
+     "do": "setting",
+     "set": {
+      "GUARD_MODE_G_THRESHOLD": "150"
+     }
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "do": "reboot"
+    },
+    {
+     "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "volts": 12,
+     "do": "psu"
+    },
+    {
+     "pattern": "ACC Remove",
+     "timeout": 90,
+     "do": "wait"
+    },
+    {
+     "pattern": "Active mode -> Guard mode",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "do": "sleep",
+     "seconds": 10
+    },
+    {
+     "do": "absent",
+     "pattern": "threshold=47mg"
+    },
+    {
+     "do": "psu",
+     "restore": true
+    },
+    {
+     "pattern": "ACC Detect!!",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "pattern": "Guard mode -> Active mode",
+     "timeout": 30,
+     "do": "wait"
+    }
+   ]
+  },
+  {
+   "id": "T11_02",
+   "name": "TC-11 150 설정 Guard 진입·해제 2/20",
+   "steps": [
+    {
+     "add": {
+      "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+     },
+     "do": "setting",
+     "set": {
+      "GUARD_MODE_G_THRESHOLD": "150"
+     }
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "do": "reboot"
+    },
+    {
+     "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "volts": 12,
+     "do": "psu"
+    },
+    {
+     "pattern": "ACC Remove",
+     "timeout": 90,
+     "do": "wait"
+    },
+    {
+     "pattern": "Active mode -> Guard mode",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "do": "sleep",
+     "seconds": 10
+    },
+    {
+     "do": "absent",
+     "pattern": "threshold=47mg"
+    },
+    {
+     "do": "psu",
+     "restore": true
+    },
+    {
+     "pattern": "ACC Detect!!",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "pattern": "Guard mode -> Active mode",
+     "timeout": 30,
+     "do": "wait"
+    }
+   ]
+  },
+  {
+   "id": "T11_03",
+   "name": "TC-11 150 설정 Guard 진입·해제 3/20",
+   "steps": [
+    {
+     "add": {
+      "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+     },
+     "do": "setting",
+     "set": {
+      "GUARD_MODE_G_THRESHOLD": "150"
+     }
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "do": "reboot"
+    },
+    {
+     "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "volts": 12,
+     "do": "psu"
+    },
+    {
+     "pattern": "ACC Remove",
+     "timeout": 90,
+     "do": "wait"
+    },
+    {
+     "pattern": "Active mode -> Guard mode",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "do": "sleep",
+     "seconds": 10
+    },
+    {
+     "do": "absent",
+     "pattern": "threshold=47mg"
+    },
+    {
+     "do": "psu",
+     "restore": true
+    },
+    {
+     "pattern": "ACC Detect!!",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "pattern": "Guard mode -> Active mode",
+     "timeout": 30,
+     "do": "wait"
+    }
+   ]
+  },
+  {
+   "id": "T11_04",
+   "name": "TC-11 150 설정 Guard 진입·해제 4/20",
+   "steps": [
+    {
+     "add": {
+      "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+     },
+     "do": "setting",
+     "set": {
+      "GUARD_MODE_G_THRESHOLD": "150"
+     }
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "do": "reboot"
+    },
+    {
+     "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "volts": 12,
+     "do": "psu"
+    },
+    {
+     "pattern": "ACC Remove",
+     "timeout": 90,
+     "do": "wait"
+    },
+    {
+     "pattern": "Active mode -> Guard mode",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "do": "sleep",
+     "seconds": 10
+    },
+    {
+     "do": "absent",
+     "pattern": "threshold=47mg"
+    },
+    {
+     "do": "psu",
+     "restore": true
+    },
+    {
+     "pattern": "ACC Detect!!",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "pattern": "Guard mode -> Active mode",
+     "timeout": 30,
+     "do": "wait"
+    }
+   ]
+  },
+  {
+   "id": "T11_05",
+   "name": "TC-11 150 설정 Guard 진입·해제 5/20",
+   "steps": [
+    {
+     "add": {
+      "GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"
+     },
+     "do": "setting",
+     "set": {
+      "GUARD_MODE_G_THRESHOLD": "150"
+     }
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "do": "reboot"
+    },
+    {
+     "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+     "expect": "GUARD_MODE_G_THRESHOLD=150",
+     "do": "shell"
+    },
+    {
+     "volts": 12,
+     "do": "psu"
+    },
+    {
+     "pattern": "ACC Remove",
+     "timeout": 90,
+     "do": "wait"
+    },
+    {
+     "pattern": "Active mode -> Guard mode",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "pattern": "accel enable_anymotion_interrupt: 1 threshold=150mg",
+     "timeout": 30,
+     "do": "wait"
+    },
+    {
+     "do": "sleep",
+     "seconds": 10
+    },
+    {
+     "do": "absent",
+     "pattern": "threshold=47mg"
+    },
+    {
+     "do": "psu",
+     "restore": true
+    },
+    {
+     "pattern": "ACC Detect!!",
+     "timeout": 60,
+     "do": "wait"
+    },
+    {
+     "pattern": "Guard mode -> Active mode",
+     "timeout": 30,
+     "do": "wait"
+    }
+   ]
+  }
+ ],
+ "_note": "2026-12-21 09:28 사용자 지시로 20회를 5회로 줄임(회사 PC 세션이 수정). 원본은 XVD302-759_r2_t11.orig20.json"
+}

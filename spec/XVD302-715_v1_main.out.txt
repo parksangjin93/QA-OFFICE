@@ -1,0 +1,149 @@
+﻿[09:52:19] xvd302_xt 시작: 버전 37fc70_261210, setting.ini a4a27640c660d0ac5a86eacd073ee3a5, 실행 폴더 C:\qa-bench\log\XVD302_XT\20261215-095219
+[09:52:23]   TC02 스텝 1 fake_ws: OK
+[09:53:09]   TC02 스텝 2 reboot: OK
+[09:53:10]   TC02 스텝 3 wait: OK
+[09:55:30]   TC02 스텝 4 sleep: OK
+[09:55:30]   TC02 스텝 5 wait: OK
+[09:55:30]   TC02 스텝 6 wait: OK
+[09:55:30]   TC02 스텝 7 wait: OK
+[09:55:33]   TC02 스텝 8 absent: OK
+[09:55:33]   TC02 스텝 9 ws_wait: OK
+[09:55:36]   TC02 스텝 10 ws_absent: OK
+[09:56:25]   TC03 스텝 1 fake_ws: OK
+[09:57:22]   TC03 스텝 2 reboot: OK
+[09:57:22]   TC03 스텝 3 wait: OK
+[09:59:42]   TC03 스텝 4 sleep: OK
+[09:59:42]   TC03 스텝 5 wait: OK
+[09:59:42]   TC03 스텝 6 wait: OK
+[09:59:42]   TC03 스텝 7 wait: OK
+[09:59:45]   TC03 스텝 8 absent: OK
+[09:59:45]   TC03 스텝 9 ws_wait: OK
+[10:00:44]   TC04 스텝 1 fake_ws: OK
+[10:01:40]   TC04 스텝 2 reboot: OK
+[10:01:40]   TC04 스텝 3 wait: OK
+[10:04:00]   TC04 스텝 4 sleep: OK
+[10:04:00]   TC04 스텝 5 wait: OK
+[10:04:00]   TC04 스텝 6 wait: OK
+[10:04:00]   TC04 스텝 7 wait: OK
+[10:04:03]   TC04 스텝 8 absent: OK
+[10:04:03]   TC04 스텝 9 ws_wait: OK
+[10:04:50]   TC05 스텝 1 fake_ws: OK
+[10:05:46]   TC05 스텝 2 reboot: OK
+[10:05:46]   TC05 스텝 3 wait: OK
+[10:06:35]   TC05 스텝 4 ws_wait: OK
+[10:09:36]   TC05 스텝 5 sleep: OK
+[10:09:36]   TC05 스텝 6 wait: OK
+[10:09:42]   TC05 스텝 7 ws_wait: NG 5초 안에 1건이 안 됨(나온 것 0건)
+[10:10:31]   TC06 스텝 1 fake_ws: OK
+[10:11:29]   TC06 스텝 2 reboot: OK
+[10:11:29]   TC06 스텝 3 wait: OK
+[10:11:29]   TC06 스텝 4 wait: OK
+[10:11:44]   TC06 스텝 5 sleep: OK
+[10:11:44]   TC06 스텝 6 ws_wait: OK
+[10:12:31]   TC07 스텝 1 fake_ws: OK
+[10:13:18]   TC07 스텝 2 reboot: OK
+[10:16:18]   TC07 스텝 3 sleep: OK
+[10:16:18]   TC07 스텝 4 wait: OK
+[10:16:18]   TC07 스텝 5 wait: OK
+[10:16:21]   TC07 스텝 6 absent: OK
+[10:17:08]   TC08 스텝 1 fake_ws: OK
+[10:17:54]   TC08 스텝 2 reboot: OK
+[10:20:54]   TC08 스텝 3 sleep: OK
+[10:20:54]   TC08 스텝 4 wait: OK
+[10:20:57]   TC08 스텝 5 absent: NG 나오면 안 되는 줄이 나옴
+[10:21:46]   TC09 스텝 1 fake_ws: OK
+[10:22:31]   TC09 스텝 2 reboot: OK
+[10:25:31]   TC09 스텝 3 sleep: OK
+[10:25:37]   TC09 스텝 4 wait: NG 5초 안에 안 나옴
+[10:26:36]   TC10 스텝 1 fake_ws: OK
+[10:27:32]   TC10 스텝 2 reboot: OK
+[10:30:32]   TC10 스텝 3 sleep: OK
+[10:30:32]   TC10 스텝 4 wait: OK
+[10:30:35]   TC10 스텝 5 absent: OK
+[10:30:38]   TC10 스텝 6 ws_absent: OK
+[10:30:38] 설정 원복 실패 -> 남은 TC 를 돌리지 않음
+xvd302_xt  20261215-095219
+버전: 시작 37fc70_261210 / 끝 adb.exe: device '0013605' not found
+setting.ini md5: 시작 a4a27640c660d0ac5a86eacd073ee3a5 / 끝 None (다름)
+
+TC02  통과  TC-02 ver=7.1 서버 Ping 10초 -> Pong, keepalive enabled
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L1214
+    3. wait OK L2227
+    4. sleep OK
+    5. wait OK L2228
+    6. wait OK L2249
+    7. wait OK L2250
+    8. absent OK
+    9. ws_wait OK ws_TC02.jsonl L7,L9,L11,L13,L15,L17 (14건)
+    10. ws_absent OK
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC03  통과  TC-03 ver=7.0 서버 Ping 10초 -> keepalive disabled, Pong 은 나감
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L6023
+    3. wait OK L7058
+    4. sleep OK
+    5. wait OK L7052
+    6. wait OK L7059
+    7. wait OK L7075
+    8. absent OK
+    9. ws_wait OK ws_TC03.jsonl L7,L9,L11,L13,L15,L17 (15건)
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC04  통과  TC-04 X-Dms 없음 서버 Ping 10초 -> keepalive disabled(unknown), Pong 은 나감
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L10904
+    3. wait OK L11872
+    4. sleep OK
+    5. wait OK L11874
+    6. wait OK L11873
+    7. wait OK L11902
+    8. absent OK
+    9. ws_wait OK ws_TC04.jsonl L7,L9,L11,L13,L15,L17 (15건)
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC05  실패  TC-05 서버 Close(60초, 1000) -> 장비 Close 응답, 재접속
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L15666
+    3. wait OK L16633
+    4. ws_wait OK ws_TC05.jsonl L8 (1건)
+    5. sleep OK
+    6. wait OK L16799
+    7. ws_wait NG 5초 안에 1건이 안 됨(나온 것 0건)
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC06  통과  TC-06 302 리다이렉트 1회(/dms7ws2)
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L20804
+    3. wait OK L21793
+    4. wait OK L21798
+    5. sleep OK
+    6. ws_wait OK ws_TC06.jsonl L7 (1건)
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC07  통과  TC-07 같은 경로로 302 를 계속 줌 -> loop/too many 거부
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L25251
+    3. sleep OK
+    4. wait OK L26278
+    5. wait OK L26279
+    6. absent OK
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC08  실패  TC-08 핸드셰이크 404
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L30474
+    3. sleep OK
+    4. wait OK L31511
+    5. absent NG L29235 나오면 안 되는 줄이 나옴
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC09  실패  TC-09 핸드셰이크 200
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L35737
+    3. sleep OK
+    4. wait NG 5초 안에 안 나옴
+    원복: 설정 원복 md5 일치, 재부팅 완료
+TC10  확인 필요  TC-10 틀린 Sec-WebSocket-Accept
+    1. fake_ws OK
+    2. reboot OK 부팅 완료 L41004
+    3. sleep OK
+    4. wait OK L41980
+    5. absent OK
+    6. ws_absent OK
+    원복: 설정 원복 실패. 백업 /mnt/user0/setting.ini.bench_bak 을 남겨 둠
+RUN_DIR C:\qa-bench\log\XVD302_XT\20261215-095219

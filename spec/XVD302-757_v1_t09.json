@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"id": "V09", "name": "TC-09 dr_app 실행 파일의 원인 문구 개수(읽기만)", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=6846be_261221"},
+      {"do": "shell", "cmd": "P=$(pidof dr_app | cut -d' ' -f1); echo PID=$P; ls -l /proc/$P/exe; which strings tr grep"},
+      {"do": "shell", "cmd": "P=$(pidof dr_app | cut -d' ' -f1); for s in 'Shock' 'Guard Mode timeout' 'Active Mode timeout' 'Guard timeout' 'Guard Wake timeout' 'Motion'; do printf 'CNT[%s]=' \"$s\"; tr '\\000' '\\n' < /proc/$P/exe | grep -c -x \"$s\"; done", "timeout": 120}
+    ]}
+  ]
+}

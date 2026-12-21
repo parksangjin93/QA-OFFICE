@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"id": "T13", "name": "TC-13 reboot 뒤 모드 전환 없이 10분, POWER MODE 줄 증가 0줄", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "shell", "cmd": "echo MARK_T13_START; date"},
+      {"do": "sleep", "seconds": 600},
+      {"do": "shell", "cmd": "echo MARK_T13_END; date; cat /version", "expect": "VERSION=844bac_261218"}
+    ]}
+  ]
+}

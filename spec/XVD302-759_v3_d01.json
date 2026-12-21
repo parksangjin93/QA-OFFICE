@@ -1,0 +1,4 @@
+﻿{"cases": [{"id": "D01", "name": "근거용(TC 아님): T03 중 00:57:23 부팅 로그 끝부분(보관본)", "steps": [
+ {"do": "shell", "cmd": "ls -l /mnt/user0/syslog/ | grep -E '00_57_23|00_58_58'"},
+ {"do": "shell", "cmd": "for f in /mnt/user0/syslog/*00_57_23*; do zcat $f 2>/dev/null | wc -l; zcat $f 2>/dev/null | tail -n 25; done"}
+]}]}

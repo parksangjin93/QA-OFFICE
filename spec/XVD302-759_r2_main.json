@@ -1,0 +1,314 @@
+﻿{
+    "allow_psu":  true,
+    "cases":  [
+                  {
+                      "id":  "T10",
+                      "name":  "TC-10 Guard 관련 기존 키 3개 값",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n -E \"DELAYED_GUARD_MODE|ACTIVE_MODE_TIMEOUT|GUARD_MODE_TIMEOUT\" /mnt/user0/config/setting.ini"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T03",
+                      "name":  "TC-03 GUARD_MODE_G_THRESHOLD=100 재부팅 뒤 유지",
+                      "steps":  [
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "100"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=100",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "RecorderFWVersion",
+                                        "timeout":  120,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -c GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=100",
+                                        "do":  "shell"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T09",
+                      "name":  "TC-09 Active 3분 유지 중 anymotion 로그",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "sleep",
+                                        "seconds":  180
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "accel enable_anymotion_interrupt: 1 threshold="
+                                    },
+                                    {
+                                        "pattern":  "accel enable_anymotion_interrupt: 0 threshold=0mg",
+                                        "timeout":  10,
+                                        "do":  "wait"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T04",
+                      "name":  "TC-04 100 설정 후 Guard 진입 threshold=100mg",
+                      "steps":  [
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "100"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=100",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=100",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "volts":  12,
+                                        "do":  "psu"
+                                    },
+                                    {
+                                        "pattern":  "ACC Remove",
+                                        "timeout":  90,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Active mode -\u003e Guard mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "accel enable_anymotion_interrupt: 1 threshold=100mg",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "sleep",
+                                        "seconds":  10
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "threshold=47mg"
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "threshold=60mg"
+                                    },
+                                    {
+                                        "do":  "psu",
+                                        "restore":  true
+                                    },
+                                    {
+                                        "pattern":  "ACC Detect!!",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Guard mode -\u003e Active mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T05",
+                      "name":  "TC-05 40 설정 후 Guard 진입 threshold=40mg",
+                      "steps":  [
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "40"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=40",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=40",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "volts":  12,
+                                        "do":  "psu"
+                                    },
+                                    {
+                                        "pattern":  "ACC Remove",
+                                        "timeout":  90,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Active mode -\u003e Guard mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "accel enable_anymotion_interrupt: 1 threshold=40mg",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "sleep",
+                                        "seconds":  10
+                                    },
+                                    {
+                                        "do":  "psu",
+                                        "restore":  true
+                                    },
+                                    {
+                                        "pattern":  "ACC Detect!!",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Guard mode -\u003e Active mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T06",
+                      "name":  "TC-06 200 설정 후 Guard 진입 threshold=200mg",
+                      "steps":  [
+                                    {
+                                        "add":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "GUARD_MODE_TIMEOUT"
+                                                },
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "GUARD_MODE_G_THRESHOLD":  "200"
+                                                }
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=200",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "cmd":  "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini",
+                                        "expect":  "GUARD_MODE_G_THRESHOLD=200",
+                                        "do":  "shell"
+                                    },
+                                    {
+                                        "volts":  12,
+                                        "do":  "psu"
+                                    },
+                                    {
+                                        "pattern":  "ACC Remove",
+                                        "timeout":  90,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Active mode -\u003e Guard mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "accel enable_anymotion_interrupt: 1 threshold=200mg",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "do":  "sleep",
+                                        "seconds":  10
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "(?i)(i2c|bmi088|accel).*(fail|error|err\\b)"
+                                    },
+                                    {
+                                        "do":  "psu",
+                                        "restore":  true
+                                    },
+                                    {
+                                        "pattern":  "ACC Detect!!",
+                                        "timeout":  60,
+                                        "do":  "wait"
+                                    },
+                                    {
+                                        "pattern":  "Guard mode -\u003e Active mode",
+                                        "timeout":  30,
+                                        "do":  "wait"
+                                    }
+                                ]
+                  }
+              ]
+}

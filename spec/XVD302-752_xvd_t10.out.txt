@@ -1,0 +1,107 @@
+﻿[08:14:47] xvd302_xt 시작: 버전 ac4eed_261218, setting.ini 7f314ce27c35e1cf16446021016f09cb, 실행 폴더 C:\qa-bench\log\XVD302_XT\20261221-081447
+[08:15:34]   TC10 스텝 1 reboot: OK
+[08:16:34]   TC10 스텝 2 sleep: OK
+[08:16:37]   TC10 스텝 3 absent: OK
+[08:16:40]   TC10 스텝 4 absent: OK
+[08:16:43]   TC10 스텝 5 absent: OK
+[08:17:28]   TC10 스텝 6 reboot: OK
+[08:18:28]   TC10 스텝 7 sleep: OK
+[08:18:31]   TC10 스텝 8 absent: OK
+[08:18:34]   TC10 스텝 9 absent: OK
+[08:18:37]   TC10 스텝 10 absent: OK
+[08:19:33]   TC10 스텝 11 reboot: OK
+[08:20:33]   TC10 스텝 12 sleep: OK
+[08:20:36]   TC10 스텝 13 absent: OK
+[08:20:39]   TC10 스텝 14 absent: OK
+[08:20:42]   TC10 스텝 15 absent: OK
+[08:21:24]   TC10 스텝 16 reboot: OK
+[08:22:24]   TC10 스텝 17 sleep: OK
+[08:22:27]   TC10 스텝 18 absent: OK
+[08:22:30]   TC10 스텝 19 absent: OK
+[08:22:33]   TC10 스텝 20 absent: OK
+[08:23:30]   TC10 스텝 21 reboot: OK
+[08:24:30]   TC10 스텝 22 sleep: OK
+[08:24:33]   TC10 스텝 23 absent: OK
+[08:24:36]   TC10 스텝 24 absent: OK
+[08:24:39]   TC10 스텝 25 absent: OK
+[08:25:23]   TC10 스텝 26 reboot: OK
+[08:26:23]   TC10 스텝 27 sleep: OK
+[08:26:26]   TC10 스텝 28 absent: OK
+[08:26:31]   TC10 스텝 29 absent: OK
+[08:26:35]   TC10 스텝 30 absent: OK
+[08:27:19]   TC10 스텝 31 reboot: OK
+[08:28:19]   TC10 스텝 32 sleep: OK
+[08:28:22]   TC10 스텝 33 absent: OK
+[08:28:25]   TC10 스텝 34 absent: OK
+[08:28:28]   TC10 스텝 35 absent: OK
+[08:29:15]   TC10 스텝 36 reboot: OK
+[08:30:15]   TC10 스텝 37 sleep: OK
+[08:30:18]   TC10 스텝 38 absent: OK
+[08:30:21]   TC10 스텝 39 absent: OK
+[08:30:24]   TC10 스텝 40 absent: OK
+[08:31:20]   TC10 스텝 41 reboot: OK
+[08:32:20]   TC10 스텝 42 sleep: OK
+[08:32:23]   TC10 스텝 43 absent: OK
+[08:32:26]   TC10 스텝 44 absent: OK
+[08:32:29]   TC10 스텝 45 absent: OK
+[08:33:25]   TC10 스텝 46 reboot: OK
+[08:34:25]   TC10 스텝 47 sleep: OK
+[08:34:28]   TC10 스텝 48 absent: OK
+[08:34:31]   TC10 스텝 49 absent: OK
+[08:34:34]   TC10 스텝 50 absent: OK
+xvd302_xt  20261221-081447
+버전: 시작 ac4eed_261218 / 끝 ac4eed_261218
+setting.ini md5: 시작 7f314ce27c35e1cf16446021016f09cb / 끝 7f314ce27c35e1cf16446021016f09cb (같음)
+
+TC10  통과  TC-10 reboot 10회 반복 (cam0 started 줄은 로그로 판정)
+    1. reboot OK 부팅 완료 L1216
+    2. sleep OK
+    3. absent OK
+    4. absent OK
+    5. absent OK
+    6. reboot OK 부팅 완료 L3624
+    7. sleep OK
+    8. absent OK
+    9. absent OK
+    10. absent OK
+    11. reboot OK 부팅 완료 L6234
+    12. sleep OK
+    13. absent OK
+    14. absent OK
+    15. absent OK
+    16. reboot OK 부팅 완료 L8670
+    17. sleep OK
+    18. absent OK
+    19. absent OK
+    20. absent OK
+    21. reboot OK 부팅 완료 L11126
+    22. sleep OK
+    23. absent OK
+    24. absent OK
+    25. absent OK
+    26. reboot OK 부팅 완료 L13756
+    27. sleep OK
+    28. absent OK
+    29. absent OK
+    30. absent OK
+    31. reboot OK 부팅 완료 L16227
+    32. sleep OK
+    33. absent OK
+    34. absent OK
+    35. absent OK
+    36. reboot OK 부팅 완료 L18683
+    37. sleep OK
+    38. absent OK
+    39. absent OK
+    40. absent OK
+    41. reboot OK 부팅 완료 L21097
+    42. sleep OK
+    43. absent OK
+    44. absent OK
+    45. absent OK
+    46. reboot OK 부팅 완료 L23543
+    47. sleep OK
+    48. absent OK
+    49. absent OK
+    50. absent OK
+RUN_DIR C:\qa-bench\log\XVD302_XT\20261221-081447

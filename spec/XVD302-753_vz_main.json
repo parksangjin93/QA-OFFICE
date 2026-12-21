@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {"id": "T03", "name": "TC-03 재부팅 후 5분: tp2855 subdev/read failed/vloss 0줄, started 1920x1080 (경로 확인 필요)", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 300},
+      {"do": "absent", "pattern": "media_server-vloss: tp2855 subdev"},
+      {"do": "absent", "pattern": ": tp2855 read failed:"},
+      {"do": "absent", "pattern": ": tp2855 vloss"},
+      {"do": "wait", "pattern": "media_server: cam\\d+ started 1920x1080", "timeout": 5}
+    ]},
+    {"id": "T07", "name": "TC-07 재부팅 후 5분: tp2850 decode table/write failed/refused/link stale 0줄", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 300},
+      {"do": "absent", "pattern": "media_server-vloss: tp2850 decode table now"},
+      {"do": "absent", "pattern": "tp2850 decode-table write failed"},
+      {"do": "absent", "pattern": "tp2850 decode-table write refused"},
+      {"do": "absent", "pattern": ": link status stale for"}
+    ]},
+    {"id": "T08", "name": "TC-08 재부팅+3분 x3: read failed/write failed/refused/stale 0줄, started 1920x1080 (경로 확인 필요)", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 180},
+      {"do": "absent", "pattern": ": tp2855 read failed:|tp2850 decode-table write failed|tp2850 decode-table write refused|: link status stale for"},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 180},
+      {"do": "absent", "pattern": ": tp2855 read failed:|tp2850 decode-table write failed|tp2850 decode-table write refused|: link status stale for"},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 180},
+      {"do": "absent", "pattern": ": tp2855 read failed:|tp2850 decode-table write failed|tp2850 decode-table write refused|: link status stale for"}
+    ]}
+  ]
+}

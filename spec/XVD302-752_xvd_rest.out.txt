@@ -1,0 +1,39 @@
+﻿[08:02:11] xvd302_xt 시작: 버전 ac4eed_261218, setting.ini 7f314ce27c35e1cf16446021016f09cb, 실행 폴더 C:\qa-bench\log\XVD302_XT\20261221-080211
+[08:03:17]   TC05 스텝 1 reboot: OK
+[08:03:47]   TC05 스텝 2 sleep: OK
+[08:03:50]   TC05 스텝 3 absent: OK
+[08:03:53]   TC05 스텝 4 absent: OK
+[08:03:56]   TC05 스텝 5 absent: OK
+[08:05:26]   TC05 스텝 6 wait: NG 90초 안에 안 나옴
+[08:06:10]   TC06 스텝 1 reboot: OK
+[08:11:11]   TC06 스텝 2 sleep: OK
+[08:11:14]   TC06 스텝 3 absent: OK
+[08:12:11]   TC10 스텝 1 reboot: OK
+[08:12:41]   TC10 스텝 2 sleep: OK
+[08:12:44]   TC10 스텝 3 absent: OK
+[08:12:47]   TC10 스텝 4 absent: OK
+[08:12:50]   TC10 스텝 5 absent: OK
+[08:14:20]   TC10 스텝 6 wait: NG 90초 안에 안 나옴
+xvd302_xt  20261221-080211
+버전: 시작 ac4eed_261218 / 끝 ac4eed_261218
+setting.ini md5: 시작 7f314ce27c35e1cf16446021016f09cb / 끝 7f314ce27c35e1cf16446021016f09cb (같음)
+
+TC05  실패  TC-05 imx307 보드 재부팅 시 tp2855 경로 안 탐
+    1. reboot OK 부팅 완료 L1214
+    2. sleep OK
+    3. absent OK
+    4. absent OK
+    5. absent OK
+    6. wait NG 90초 안에 안 나옴
+TC06  통과  TC-06 부팅 후 5분 Cam0 vloss 0줄
+    1. reboot OK 부팅 완료 L4065
+    2. sleep OK
+    3. absent OK
+TC10  실패  TC-10 reboot 10회 반복
+    1. reboot OK 부팅 완료 L7108
+    2. sleep OK
+    3. absent OK
+    4. absent OK
+    5. absent OK
+    6. wait NG 90초 안에 안 나옴
+RUN_DIR C:\qa-bench\log\XVD302_XT\20261221-080211

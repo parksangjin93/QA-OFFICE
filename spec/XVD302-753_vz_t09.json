@@ -1,0 +1,18 @@
+{
+  "allow_acc": true,
+  "allow_psu": true,
+  "cases": [
+    {"id": "T09", "name": "TC-09 11.5V ACC OFF -> Guard -> 복귀 뒤 3분: ACC Detect, Guard->Active, read failed/write failed/stale 0줄", "steps": [
+      {"do": "shell", "cmd": "cat /version; uptime", "expect": "VERSION=VZ_e47f62_261218X"},
+      {"do": "psu", "volts": 11.5},
+      {"do": "wait", "pattern": "ACC Remove", "timeout": 90},
+      {"do": "wait", "pattern": "Active mode -> Guard mode", "timeout": 30},
+      {"do": "sleep", "seconds": 90},
+      {"do": "psu", "restore": true},
+      {"do": "wait", "pattern": "ACC Detect!!", "timeout": 30},
+      {"do": "wait", "pattern": "Guard mode -> Active mode", "timeout": 30},
+      {"do": "sleep", "seconds": 180},
+      {"do": "absent", "pattern": ": tp2855 read failed:|tp2850 decode-table write failed|: link status stale for"}
+    ]}
+  ]
+}

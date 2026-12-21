@@ -1,0 +1,6 @@
+{"cases": [
+  {"id": "T03", "name": "TC-03 adb shell env: TMPDIR 0줄, PATH 1줄 이상", "steps": [
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION=2752a5_"},
+    {"do": "shell", "cmd": "env", "expect": "(?m)^PATH="}
+  ]}
+]}

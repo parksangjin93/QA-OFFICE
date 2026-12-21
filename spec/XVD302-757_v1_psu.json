@@ -1,0 +1,37 @@
+{
+  "allow_acc": true,
+  "allow_psu": true,
+  "cases": [
+    {"id": "V01", "name": "TC-01/TC-02/TC-03(1회째) ACC off(11.5V) -> Guard, 복귀 -> Active, POWER MODE 줄", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=6846be_261221"},
+      {"do": "psu", "volts": 11.5},
+      {"do": "wait", "pattern": "ACC Remove", "timeout": 90},
+      {"do": "wait", "pattern": "Active mode -> Guard mode", "timeout": 30},
+      {"do": "sleep", "seconds": 30},
+      {"do": "psu", "restore": true},
+      {"do": "wait", "pattern": "ACC Detect!!", "timeout": 60},
+      {"do": "wait", "pattern": "Guard mode -> Active mode", "timeout": 60},
+      {"do": "sleep", "seconds": 30}
+    ]},
+    {"id": "V03_2", "name": "TC-03 2회째 ACC off(11.5V) -> Guard, 복귀 -> Active", "steps": [
+      {"do": "psu", "volts": 11.5},
+      {"do": "wait", "pattern": "ACC Remove", "timeout": 90},
+      {"do": "wait", "pattern": "Active mode -> Guard mode", "timeout": 30},
+      {"do": "sleep", "seconds": 30},
+      {"do": "psu", "restore": true},
+      {"do": "wait", "pattern": "ACC Detect!!", "timeout": 60},
+      {"do": "wait", "pattern": "Guard mode -> Active mode", "timeout": 60},
+      {"do": "sleep", "seconds": 30}
+    ]},
+    {"id": "V03_3", "name": "TC-03 3회째 ACC off(11.5V) -> Guard, 복귀 -> Active", "steps": [
+      {"do": "psu", "volts": 11.5},
+      {"do": "wait", "pattern": "ACC Remove", "timeout": 90},
+      {"do": "wait", "pattern": "Active mode -> Guard mode", "timeout": 30},
+      {"do": "sleep", "seconds": 30},
+      {"do": "psu", "restore": true},
+      {"do": "wait", "pattern": "ACC Detect!!", "timeout": 60},
+      {"do": "wait", "pattern": "Guard mode -> Active mode", "timeout": 60},
+      {"do": "sleep", "seconds": 30}
+    ]}
+  ]
+}

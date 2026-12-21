@@ -1,0 +1,20 @@
+﻿{
+    "cases":  [
+                  {
+                      "id":  "T09",
+                      "name":  "TC-09 echo PING_OK / cat /proc/uptime",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "echo PING_OK",
+                                        "expect":  "(?m)^PING_OK$"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /proc/uptime",
+                                        "expect":  "\\S"
+                                    }
+                                ]
+                  }
+              ]
+}

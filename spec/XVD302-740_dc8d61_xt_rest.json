@@ -1,0 +1,188 @@
+﻿{
+    "cases":  [
+                  {
+                      "id":  "D01",
+                      "name":  "근거용(TC 아님): 지금 부팅의 BOOT·FW_VERSION 줄",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ls /mnt/user0/ | grep syslog_2026_12_18"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n -e FW_VERSION -e BOOT /mnt/user0/syslog_2026_12_18_06_35_01 | grep LogWriter"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T03",
+                      "name":  "TC-03 ping -c 1 xvd302",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ping -c 1 xvd302 2\u003e\u00261",
+                                        "timeout":  30
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T04",
+                      "name":  "TC-04 hostname, uname -n, /etc/hostname, /etc/hosts",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "hostname"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "uname -n"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /etc/hostname"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /etc/hosts"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T05",
+                      "name":  "TC-05 qrbx210-rbx 해석(측정만)",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -c qrbx210-rbx /etc/hosts"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ping -c 1 qrbx210-rbx 2\u003e\u00261",
+                                        "timeout":  30
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T06",
+                      "name":  "TC-06 reboot 뒤 녹화 시작 줄",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  120
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "NOW START RECORDING!!!!",
+                                        "timeout":  120
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "RECORD ON\\(SD\\)",
+                                        "timeout":  120
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "RECORD ON\\(EMMC\\)",
+                                        "timeout":  120
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "^\\S+ +\\d+ \\S+ qrbx210-rbx "
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T08",
+                      "name":  "TC-08 reboot 뒤 hosts·ping (acc_cycle 부분은 하지 않음)",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  120
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /etc/hosts"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ping -c 1 xvd302 2\u003e\u00261",
+                                        "timeout":  30
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T10",
+                      "name":  "TC-10 가짜 서버 7.1: 핸드셰이크 X-Dms, binary 프레임",
+                      "steps":  [
+                                    {
+                                        "do":  "fake_ws",
+                                        "opts":  {
+                                                     "ver":  "7.1"
+                                                 }
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep \u0027^NET_URL=\u0027 /mnt/user0/config/setting.ini"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected",
+                                        "timeout":  90
+                                    },
+                                    {
+                                        "do":  "ws_wait",
+                                        "ev":  "handshake",
+                                        "match":  {
+                                                      "x_dms":  "\\S"
+                                                  },
+                                        "timeout":  30
+                                    },
+                                    {
+                                        "do":  "ws_wait",
+                                        "ev":  "frame_rx",
+                                        "match":  {
+                                                      "op":  "^binary$"
+                                                  },
+                                        "count":  1,
+                                        "timeout":  180
+                                    }
+                                ]
+                  }
+              ]
+}

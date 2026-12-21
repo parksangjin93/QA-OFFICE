@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"id": "T12", "name": "TC-12 reboot 뒤 3분, POWER MODE 줄에 unknown 0줄", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 180},
+      {"do": "absent", "pattern": "POWER MODE.*unknown"},
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=844bac_261218"}
+    ]}
+  ]
+}

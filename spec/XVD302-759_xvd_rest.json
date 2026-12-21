@@ -1,0 +1,16 @@
+{"cases": [
+  {"id": "T10", "name": "TC-10 Guard 관련 기존 키 3개 값", "steps": [
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "shell", "cmd": "grep -nE \"DELAYED_GUARD_MODE|ACTIVE_MODE_TIMEOUT|GUARD_MODE_TIMEOUT\" /mnt/user0/config/setting.ini"}
+  ]},
+  {"id": "T09", "name": "TC-09 Active 3분 유지 중 anymotion 로그", "steps": [
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "sleep", "seconds": 180},
+    {"do": "absent", "pattern": "accel enable_anymotion_interrupt: 1 threshold="},
+    {"do": "wait", "pattern": "accel enable_anymotion_interrupt: 0 threshold=0mg", "timeout": 10}
+  ]}
+]}

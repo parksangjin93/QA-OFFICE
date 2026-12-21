@@ -1,0 +1,36 @@
+{"cases": [
+  {"id": "D00", "name": "진단(TC 아님): PATH 값과 env 위치", "steps": [
+    {"do": "shell", "cmd": "echo PATH=$PATH"},
+    {"do": "shell", "cmd": "ls -l /bin/env /usr/bin/env /usr/sbin/env /sbin/env"}
+  ]},
+  {"id": "T04", "name": "TC-04 ls -d /data/local/tmp: 없는 경로 에러 1줄", "steps": [
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION=2752a5_"},
+    {"do": "shell", "cmd": "ls -d /data/local/tmp", "expect": "/data/local/tmp"}
+  ]},
+  {"id": "T07", "name": "TC-07 ls / 와 grep -c . setting.ini", "steps": [
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION=2752a5_"},
+    {"do": "shell", "cmd": "ls /", "expect": "\\S"},
+    {"do": "shell", "cmd": "grep -c . /mnt/user0/config/setting.ini", "expect": "(?m)^[1-9][0-9]*$"}
+  ]},
+  {"id": "T12", "name": "TC-12 adbd 크기 5118096", "steps": [
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION=2752a5_"},
+    {"do": "shell", "cmd": "ls -l /usr/libexec/xvd302-adbd/adbd", "expect": "\\b5118096\\b"}
+  ]},
+  {"id": "T10", "name": "TC-10 reboot 후 env 5회", "steps": [
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 120},
+    {"do": "shell", "cmd": "env"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 120},
+    {"do": "shell", "cmd": "env"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 120},
+    {"do": "shell", "cmd": "env"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 120},
+    {"do": "shell", "cmd": "env"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 120},
+    {"do": "shell", "cmd": "env"}
+  ]}
+]}

@@ -1,0 +1,7 @@
+{"cases": [
+  {"id": "TC07", "name": "TC-07 tp2855 라이브러리·camera_config 확인(읽기만)", "steps": [
+    {"do": "shell", "cmd": "ls -l /usr/lib32/libmmcamera_tp2855.so /usr/lib32/libmmcamera_tp2855.so.0 /usr/lib32/libmmcamera_tp2855.so.0.0.0"},
+    {"do": "shell", "cmd": "grep -c '<SensorName>tp2855</SensorName>' /system/etc/camera/camera_config.xml"},
+    {"do": "shell", "cmd": "grep -n '<SensorName>' /system/etc/camera/camera_config.xml"}
+  ]}
+]}

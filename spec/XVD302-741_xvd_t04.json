@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {"id": "T04", "name": "TC-04 id / echo ok / setting.ini grep", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION="},
+      {"do": "shell", "cmd": "id"},
+      {"do": "shell", "cmd": "echo ok"},
+      {"do": "shell", "cmd": "grep NET_EVENT_ADAS_IGNORE_TIME /mnt/user0/config/setting.ini"}
+    ]}
+  ]
+}

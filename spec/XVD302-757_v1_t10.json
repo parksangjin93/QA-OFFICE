@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"id": "V10", "name": "TC-10 reboot 뒤 모드 전환 없이 10분, POWER MODE 줄 증가 0줄", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "shell", "cmd": "for s in 'Shock' 'Guard Mode timeout' 'Active Mode timeout' 'Guard timeout' 'Guard Wake timeout' 'Motion'; do printf 'STR[%s]=' \"$s\"; strings /opt/app/dr_app | grep -c -x \"$s\"; done", "timeout": 120},
+      {"do": "shell", "cmd": "echo MARK_V10_START; date; cat /version", "expect": "VERSION=6846be_261221"},
+      {"do": "sleep", "seconds": 600},
+      {"do": "shell", "cmd": "echo MARK_V10_END; date; cat /version", "expect": "VERSION=6846be_261221"}
+    ]}
+  ]
+}

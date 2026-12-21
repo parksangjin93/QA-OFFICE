@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {"id": "T04", "name": "TC-04 tp2855 camera_config 항목과 라이브러리 링크 (읽기만)", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=VZ_e47f62_261218X"},
+      {"do": "shell", "cmd": "ls -l /system/etc/camera/camera_config.xml; grep -c '<SensorName>tp2855</SensorName>' /system/etc/camera/camera_config.xml"},
+      {"do": "shell", "cmd": "find /system /etc /usr -name camera_config.xml 2>/dev/null"},
+      {"do": "shell", "cmd": "ls -l /usr/lib32/libmmcamera_tp2855.so*"}
+    ]}
+  ]
+}

@@ -1,0 +1,6 @@
+{"cases": [
+  {"id": "D01", "name": "근거용(TC 아님): 설치 직후 부팅의 BOOT·FW_VERSION 줄", "steps": [
+    {"do": "shell", "cmd": "ls /mnt/user0/ | grep syslog_2026_12_15_08_3"},
+    {"do": "shell", "cmd": "grep -n -e FW_VERSION -e BOOT /mnt/user0/syslog_2026_12_15_08_32_21 | grep LogWriter"}
+  ]}
+]}

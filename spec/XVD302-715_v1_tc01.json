@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {"id": "TC01", "name": "TC-01 가짜 서버 ver=7.1 핸드셰이크 X-Dms", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=37fc70_261210"},
+      {"do": "fake_ws", "opts": {"ver": "7.1"}},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "Dms4 url: ws://127\\.0\\.0\\.1:18080/dms7ws", "timeout": 120},
+      {"do": "wait", "pattern": "WS handshake X-Dms header attached: ver=7\\.1 fields=", "timeout": 120},
+      {"do": "wait", "pattern": "WS server DMS version: 7\\.1 \\(from X-Dms response header\\)", "timeout": 60},
+      {"do": "wait", "pattern": "websocket to ", "timeout": 60},
+      {"do": "ws_wait", "ev": "handshake", "match": {"x_dms": "^Ver=7\\.1(;|$)"}, "timeout": 30},
+      {"do": "sleep", "seconds": 10}
+    ]}
+  ]
+}

@@ -1,0 +1,6 @@
+{"cases": [
+  {"id": "TC02", "name": "TC-02 tsr.wav exists (read only)", "steps": [
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION="},
+    {"do": "shell", "cmd": "ls -l /opt/app/sound/tsr.wav 2>&1", "expect": "tsr\\.wav"}
+  ]}
+]}

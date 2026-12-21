@@ -1,0 +1,31 @@
+﻿{
+    "cases":  [
+                  {
+                      "id":  "T02",
+                      "name":  "TC-02 /etc/hosts: 127.0.1.1 xvd302 1줄, qrbx210-rbx 0줄",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION=dc8d61_"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /etc/hosts"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -c xvd302 /etc/hosts"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -c qrbx210-rbx /etc/hosts"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n -e xvd302 -e qrbx210-rbx /etc/hosts"
+                                    }
+                                ]
+                  }
+              ]
+}

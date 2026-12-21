@@ -1,0 +1,13 @@
+{
+  "allow_acc": true,
+  "cases": [
+    {"id": "T14", "name": "TC-14 acc_cycle 20초 뒤 3분, POWER MODE 줄 기록", "steps": [
+      {"do": "acc_cycle", "off_s": 20},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) BOOT", "timeout": 300},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+      {"do": "sleep", "seconds": 180},
+      {"do": "shell", "cmd": "echo MARK_T14_END; date; cat /version", "expect": "VERSION=844bac_261218"}
+    ]}
+  ]
+}

@@ -1,0 +1,10 @@
+{"cases": [
+  {"id": "T02", "name": "TC-02 GUARD_MODE_G_THRESHOLD 경로·기본값", "steps": [
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "shell", "cmd": "cat /version", "expect": "VERSION=ac4eed_"},
+    {"do": "shell", "cmd": "grep -c GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini", "expect": "GUARD_MODE_G_THRESHOLD=60"}
+  ]}
+]}

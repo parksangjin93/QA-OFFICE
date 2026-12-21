@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {"id": "T09", "name": "TC-09 echo PING_OK / cat /proc/uptime", "steps": [
+      {"do": "shell", "cmd": "echo PING_OK", "expect": "(?m)^PING_OK$"},
+      {"do": "shell", "cmd": "cat /proc/uptime", "expect": "\\S"}
+    ]},
+    {"id": "T02", "name": "TC-02 adb shell env", "steps": [
+      {"do": "shell", "cmd": "env", "expect": "(?m)^PATH="}
+    ]},
+    {"id": "T03", "name": "TC-03 ls -ld /tmp, /data/local/tmp", "steps": [
+      {"do": "shell", "cmd": "ls -ld /tmp"},
+      {"do": "shell", "cmd": "ls -ld /data/local/tmp"}
+    ]},
+    {"id": "T06", "name": "TC-06 cat /etc/hostname", "steps": [
+      {"do": "shell", "cmd": "cat /etc/hostname"}
+    ]},
+    {"id": "T07", "name": "TC-07 cat /proc/sys/kernel/hostname", "steps": [
+      {"do": "shell", "cmd": "cat /proc/sys/kernel/hostname"}
+    ]},
+    {"id": "T10", "name": "TC-10 ls -l adbd", "steps": [
+      {"do": "shell", "cmd": "ls -l /usr/libexec/xvd302-adbd/adbd"},
+      {"do": "shell", "cmd": "ps | grep [a]dbd"}
+    ]},
+    {"id": "T08", "name": "TC-08 reboot 후 syslog 호스트명", "steps": [
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "sleep", "seconds": 120},
+      {"do": "wait", "pattern": "^\\w{3} +\\d+ \\d\\d:\\d\\d:\\d\\d xvd302 ", "timeout": 10},
+      {"do": "absent", "pattern": "qrbx210-rbx"}
+    ]}
+  ]
+}

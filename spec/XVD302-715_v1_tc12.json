@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {"id": "TC12", "name": "TC-12 ver=7.1 서버 Ping 30초, 20분 연결 유지", "steps": [
+      {"do": "fake_ws", "opts": {"ver": "7.1", "ping_every": 30}},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "websocket to ws://127\\.0\\.0\\.1:18080/dms7ws is connected", "timeout": 120},
+      {"do": "sleep", "seconds": 1210},
+      {"do": "wait", "pattern": "WS pong tx len=", "timeout": 5},
+      {"do": "absent", "pattern": "websocket thread exit"},
+      {"do": "absent", "pattern": "WS ring buffer write failed \\(len="},
+      {"do": "absent", "pattern": "WS tx frame length record missing, flushing"},
+      {"do": "absent", "pattern": "WS keepalive error: no data received for"},
+      {"do": "absent", "pattern": "websocket: peer did not close TCP within"},
+      {"do": "ws_absent", "ev": "frame_rx", "match": {"op": "^close$"}}
+    ]}
+  ]
+}

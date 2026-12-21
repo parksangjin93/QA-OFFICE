@@ -1,0 +1,21 @@
+{"cases": [
+  {"id": "T07", "name": "TC-07 범위 밖 값 100 -> 39 -> 201 재부팅 뒤 setting.ini 값", "steps": [
+    {"do": "setting", "set": {"GUARD_MODE_G_THRESHOLD": "100"}, "add": {"GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"}},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"},
+    {"do": "setting", "set": {"GUARD_MODE_G_THRESHOLD": "39"}, "add": {"GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"}},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"},
+    {"do": "setting", "set": {"GUARD_MODE_G_THRESHOLD": "201"}, "add": {"GUARD_MODE_G_THRESHOLD": "GUARD_MODE_TIMEOUT"}},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"},
+    {"do": "reboot"},
+    {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+    {"do": "wait", "pattern": "RecorderFWVersion", "timeout": 120},
+    {"do": "shell", "cmd": "grep -n GUARD_MODE_G_THRESHOLD /mnt/user0/config/setting.ini"}
+  ]}
+]}

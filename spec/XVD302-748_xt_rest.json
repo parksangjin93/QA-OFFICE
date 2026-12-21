@@ -1,0 +1,10 @@
+{"cases": [
+  {"id": "TC03", "name": "TC-03 Stop_Sign_Violation wav files remain (read only)", "steps": [
+    {"do": "shell", "cmd": "cat /proc/uptime; grep -n 'FW_VERSION\\|RecorderFWVersion\\|LogWriter:[0-9]*) BOOT' /mnt/user0/syslog_2026_12_21_10_00_22 | tail -n 6"},
+    {"do": "shell", "cmd": "ls -l /opt/app/sound/pnx/Stop_Sign_Violation_Eng.wav /opt/app/sound/pnx/Stop_Sign_Violation_Esp.wav /opt/app/sound/pnx/Stop_Sign_Violation_Fr.wav 2>&1", "expect": "Stop_Sign_Violation_Fr\\.wav"}
+  ]},
+  {"id": "TC04", "name": "TC-04 dr_app binary has tsr.wav path (read only)", "steps": [
+    {"do": "shell", "cmd": "find / -maxdepth 5 -type f -name 'dr_app*' 2>/dev/null", "expect": "dr_app"},
+    {"do": "shell", "cmd": "for f in $(find / -maxdepth 5 -type f -name 'dr_app*' 2>/dev/null); do echo \"$f $(grep -a -c '/opt/app/sound/tsr.wav' \"$f\")\"; done"}
+  ]}
+]}

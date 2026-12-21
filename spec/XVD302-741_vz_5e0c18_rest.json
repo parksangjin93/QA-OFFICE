@@ -1,0 +1,100 @@
+﻿{
+    "cases":  [
+                  {
+                      "id":  "V00",
+                      "name":  "부팅·버전 줄 위치(읽기만)",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version; f=$(ls -t /mnt/user0/syslog_2* | grep -v \u0027\\.[0-9]*$\u0027 | head -1); echo FILE=$f; grep -n -m1 \u0027syslogd started\u0027 $f; grep -n -m1 \u0027FW_VERSION\u0027 $f; grep -n -m1 \u0027RecorderFWVersion\u0027 $f; grep -c \u0027\u0027 $f"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T02",
+                      "name":  "TC-02 adb shell env",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "env",
+                                        "expect":  "(?m)^PATH="
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T03",
+                      "name":  "TC-03 ls -ld /tmp, /data/local/tmp",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ls -ld /tmp"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ls -ld /data/local/tmp"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T06",
+                      "name":  "TC-06 cat /etc/hostname",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /etc/hostname"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T07",
+                      "name":  "TC-07 cat /proc/sys/kernel/hostname",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /proc/sys/kernel/hostname"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T10",
+                      "name":  "TC-10 ls -l adbd",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ls -l /usr/libexec/xvd302-adbd/adbd"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ps | grep [a]dbd"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T08",
+                      "name":  "TC-08 reboot 후 syslog 호스트명",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "sleep",
+                                        "seconds":  120
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "^\\w{3} +\\d+ \\d\\d:\\d\\d:\\d\\d xvd302 ",
+                                        "timeout":  10
+                                    },
+                                    {
+                                        "do":  "absent",
+                                        "pattern":  "qrbx210-rbx"
+                                    }
+                                ]
+                  }
+              ]
+}

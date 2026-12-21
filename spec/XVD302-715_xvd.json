@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"id": "V01", "name": "TC-01 WS handshake X-Dms ver=7.1", "steps": [
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=37fc70_261210"},
+      {"do": "reboot"},
+      {"do": "wait", "pattern": "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_", "timeout": 60},
+      {"do": "wait", "pattern": "WS handshake X-Dms header attached: ver=7\\.1 fields=", "timeout": 180},
+      {"do": "sleep", "seconds": 20},
+      {"do": "absent", "pattern": "WS handshake X-Dms header attached: ver=7\\.0"},
+      {"do": "shell", "cmd": "cat /version", "expect": "VERSION=37fc70_261210"}
+    ]}
+  ]
+}

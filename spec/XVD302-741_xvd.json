@@ -1,0 +1,153 @@
+﻿{
+    "cases":  [
+                  {
+                      "id":  "T09",
+                      "name":  "TC-09 reboot 후 ps adbd / echo ok",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ps"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "echo ok"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T04",
+                      "name":  "TC-04 id / echo ok / setting.ini grep",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "cat /version",
+                                        "expect":  "VERSION="
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "id"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "echo ok"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep NET_EVENT_ADAS_IGNORE_TIME /mnt/user0/config/setting.ini"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T03",
+                      "name":  "TC-03 env / printenv TMPDIR",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "env"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "printenv TMPDIR"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T11",
+                      "name":  "TC-11 printenv TMPDIR / ls -ld /tmp",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "printenv TMPDIR"
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "ls -ld /tmp"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T08",
+                      "name":  "TC-08 reboot + printenv TMPDIR 3회",
+                      "steps":  [
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "printenv TMPDIR"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "printenv TMPDIR"
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "printenv TMPDIR"
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "T07",
+                      "name":  "TC-07 NET_EVENT_ADAS_IGNORE_TIME 60-\u003e61 변경, 원복",
+                      "steps":  [
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep -n \u0027^NET_EVENT_ADAS_IGNORE_TIME=\u0027 /mnt/user0/config/setting.ini"
+                                    },
+                                    {
+                                        "do":  "setting",
+                                        "set":  {
+                                                    "NET_EVENT_ADAS_IGNORE_TIME":  "61"
+                                                }
+                                    },
+                                    {
+                                        "do":  "reboot"
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "\\(LogWriter:\\d+\\) FW_VERSION XVD-302_",
+                                        "timeout":  60
+                                    },
+                                    {
+                                        "do":  "wait",
+                                        "pattern":  "name\\(NET_EVENT_ADAS_IGNORE_TIME\\), value\\(",
+                                        "timeout":  90
+                                    },
+                                    {
+                                        "do":  "shell",
+                                        "cmd":  "grep NET_EVENT_ADAS_IGNORE_TIME /mnt/user0/config/setting.ini",
+                                        "expect":  "=61"
+                                    }
+                                ]
+                  }
+              ]
+}
