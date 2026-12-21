@@ -90,25 +90,28 @@ cd C:\qa-bench\regress
 |---|---|
 | `XVD_regress.xlsx` | CRX_regress.xlsx 와 같은 열 구성의 시트. PRODUCT 는 `XVD`, TC_ID 는 `JX<일감 숫자>_<두 자리>` (예: JX759_04) |
 | `XVD_regress.manifest.json` | sha256, TC 목록, 일감, `needs`(수정 커밋·회사 PC 에서 통과한 장비와 펌웨어) |
-| `XVD_regress.json` | 같은 TC 의 회사 PC 실행기(xvd_run.py)용 원본 스텝. 시트로 옮기며 뜻이 애매할 때 참고용 |
+| `XVD_regress.json` | 같은 TC 의 회사 PC 실행기(xvd_run.py)용 원본 스텝. 시트와 순서가 다른 곳(ACC 구간)을 대조할 때 참고용 |
 
-- 판정 스텝(CHECK, ABSENT, SHELL_CHECK)은 검증1 때의 명령·문자열 그대로다. CHECK·ABSENT 의 MATCH 는 `REGEX` 다(회사 PC 실행기가 정규식으로 본다).
-- **ACTION 값은 랙 하네스의 이름이 아니다.** 회사 PC 실행기의 스텝을 아래 이름으로 옮긴 것이라, 정기 시트에 넣을 때 랙 하네스의 ACTION 으로 바꿔야 한다.
+- 판정 스텝(CHECK, ABSENT, SHELL_CHECK)은 검증1 때의 명령·문자열 그대로다. MATCH 는 모두 `REGEX` 다.
+- ACTION 은 랙 xvd302-harness 가 받는 이름으로 낸다(2026-12-21 랙 세션이 알려 준 7개 중 SHELL, WAIT, REBOOT, ACC_BLINK 만 쓴다).
 
-| ACTION 값 | 뜻 | 회사 PC 에서 한 방법 |
+| 회사 PC 실행기 스텝 | 시트에 나가는 ACTION | 비고 |
 |---|---|---|
-| `HARD_REBOOT` | 셸에서 sync 후 reboot, 부팅 완료까지 대기 | adb shell |
-| `SETTING:<키>=<값>` | setting.ini 의 있는 키 값을 바꿈. TC 끝에 원복 | 백업 → sed → (뒤에 HARD_REBOOT 가 따로 온다) → TC 끝에 md5 대조 원복 + 재부팅 |
-| `SETTING_ADD:<키>=<값>@<기준 키>` | setting.ini 에 없는 키를 `<기준 키>` 다음 줄에 넣음(있으면 값만 바꿈). TC 끝에 원복하면 사라짐 | 위와 같고, 줄을 끼워 넣음. 이번 일감의 FW 가 새로 읽는 키일 때만 쓴다 |
-| `ACC_OFF_KEEP_POWER` | 전원은 둔 채 ACC 만 끊음(Guard 진입) | 회사 PC 장비는 OBDPRO 전원이라 전원공급기를 11.5V 로 내려서 만든다. 부팅 120초 뒤에 내린다 |
-| `ACC_ON` | ACC 다시 넣음 | 14.0V 로 되돌림. 내린 지 60초 뒤에 되돌린다 |
-| `WAIT:<초>` | 그만큼 기다림 | sleep |
+| reboot | `REBOOT` | |
+| sleep | `WAIT:<초>` | |
+| setting (있는 키) | `SHELL:sed -i 's/^<키>=.*/<키>=<값>/' /mnt/user0/config/setting.ini` | TAG 맨 앞에 `setting_change` 를 붙인다. 원복 행은 넣지 않는다(하네스가 한다). NAND 경로만 쓴다 |
+| setting + add (없는 키) | `SHELL:grep -q '^<키>=' <파일> && sed -i 's/^<키>=.*/<키>=<값>/' <파일> \|\| sed -i '/^<기준 키>=/a <키>=<값>' <파일>` | 있으면 값만 바꾸고 없으면 기준 키 다음 줄에 넣는다. **랙 장비에서 아직 안 돌려 봤다**(비고에도 적힌다). 회사 PC 에서는 같은 sed 삽입으로 됐다 |
+| psu 로 전압을 내림 … psu restore | `WAIT:120` 다음 `ACC_BLINK:<초>` 한 스텝 | 끊어 두는 시간은 60초 + 그 구간에 있던 sleep. 그 구간과 그 뒤의 CHECK 는 ACC_BLINK 뒤로 모으고, 첫 CHECK 는 TIMEOUT_FROM=ACTION, 나머지는 PREV_STEP 로 적는다 |
 
-- `ACC_OFF_KEEP_POWER` 는 랙에서는 릴레이로 ACC 선만 끊으면 된다. 다만 **ACC 를 끊었을 때 Guard 로 가는지 꺼지는지는 장비 설정(DELAYED_GUARD_MODE, GUARD_MODE_TIMEOUT 등)에 따른다.** 회사 PC 장비는 DELAYED_GUARD_MODE=0, GUARD_MODE_TIMEOUT=600 이었다. 랙 장비 설정이 다르면 `Active mode -> Guard mode` 줄에서 실패한다(FW 결함이 아니라 전제 차이).
-- 회사 PC 에서는 부팅 직후 Guard 에 들어갔다 13초 만에 나오면 adb 용 USB 가 죽은 일이 한 번 있었다(커널 `UsbFfs-worker: page allocation failure`). 그래서 위의 120초·60초 대기를 둔다. 랙에서도 같은 대기를 두는 것을 권한다.
+- **옮기며 달라지는 점.** 회사 PC 실행기는 ACC 를 끊은 뒤 로그를 보고 나서 다시 넣지만, 랙은 ACC_BLINK 가 끝난 뒤에 로그를 본다. 그래서:
+  - ACC 를 끊은 상태에서 하는 SHELL_CHECK 가 있는 TC 는 랙으로 옮기지 않는다(만들 때 "건너뜀" 으로 나오고 시트에 없다).
+  - ABSENT 는 SCOPE=TC 로 나간다. 회사 PC 에서는 ACC 를 다시 넣기 전까지만 봤는데, 랙에서는 TC 전체를 보게 된다. 복귀 뒤에 그 문자열이 찍히는 FW 라면 랙에서만 실패할 수 있다.
+  - ABSENT 바로 뒤의 CHECK 도 PREV_STEP 로 나간다. 하네스가 ABSENT 를 기준 스텝으로 못 쓰면 ACTION 으로 바꿔 넣는다.
+- ACC_BLINK 는 ACC 를 끊으면 Guard 로 가는 설정에서만 맞다. **ACC 를 끊었을 때 Guard 로 가는지 꺼지는지는 장비 설정(DELAYED_GUARD_MODE, GUARD_MODE_TIMEOUT 등)에 따른다.** 회사 PC 장비는 DELAYED_GUARD_MODE=0, GUARD_MODE_TIMEOUT=600 이었다. 랙 장비 설정이 다르면 `Active mode -> Guard mode` 줄에서 실패한다(FW 결함이 아니라 전제 차이).
+- 회사 PC 에서는 부팅 직후 Guard 에 들어갔다 13초 만에 나오면 adb 용 USB 가 죽은 일이 한 번 있었다(커널 `UsbFfs-worker: page allocation failure`). 그래서 WAIT:120 과 60초 이상의 ACC_BLINK 를 쓴다.
 - 한 묶음(3대)이 ACC 채널을 같이 쓰므로 `ACC_OFF_KEEP_POWER` 가 들어간 TC 는 묶음 단위로 돈다.
 - `needs` 의 커밋이 없는 펌웨어에서는 실패하는 것이 맞다. 회사 PC 에서 통과한 펌웨어는 커밋 빌드 이름(예: ac4eed_261218)이라 랙의 RC 이름과 다르다. 그 커밋이 들어간 RC 가 올라온 뒤에 돌린다.
 - 가짜 서버가 필요한 TC(fake_ws)는 회사 PC 전용이라 이 시트에 넣지 않는다.
 - 결과는 지금처럼 `results\<장비>_<시각>.json` 의 `cases[].id` 에 `JX759_04` 같은 번호 그대로 올리면 대시보드의 "회귀에 넣은 완료 일감 TC" 표에 붙는다. 정기 시트로 옮기며 번호를 바꾸면 `results\moved.json` 에 `{"JX759_04": "XVD-043"}` 처럼 적는다.
-- ACTION 이름을 랙 하네스의 것으로 미리 맞춰서 내보내길 원하면, 랙 XVD 하네스가 받는 ACTION 값 목록을 알려 주면 회사 PC 쪽에서 바꿔서 낸다.
+- FW_COND 칸은 비워서 낸다. 수정 커밋이 들어간 RC 이름이 정해지면 랙에서 채운다(`needs` 참고).
 

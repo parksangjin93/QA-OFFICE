@@ -250,44 +250,95 @@ XVD_SHEET = os.path.join(HERE, "XVD_regress.xlsx")
 XVD_MANIFEST = os.path.join(HERE, "XVD_regress.manifest.json")
 
 
+RE_SED_SAFE = re.compile(r"^[A-Za-z0-9_.:+-]*$")
+XVD_INI = "/mnt/user0/config/setting.ini"     # 랙 하네스가 SD 쪽 사본도 같이 처리하므로 시트에는 NAND 경로만 쓴다
+XVD_BOOT_SETTLE_S, XVD_ACC_OFF_S = 120, 60    # 부팅 뒤 이만큼 지나 ACC 를 끊고, 이만큼 끊어 둔다(회사 PC 실행기의 대기와 같다)
+
+
 def xvd_rows(xvd_cases):
-    """회사 PC 실행기용 XVD TC 를 시트 행으로. (행들, 건너뛴 것 설명들)"""
+    """회사 PC 실행기용 XVD TC 를 랙 xvd302-harness 의 시트 행으로. (행들, 건너뛴 것 설명들)
+
+    랙 하네스가 받는 ACTION 은 SHELL / WAIT / REBOOT / ACC_BLINK / ACC_SHUTDOWN / POWER_CYCLE / VCC_BLINK 뿐이다(2026-12-21 랙 세션).
+    - reboot -> REBOOT, sleep -> WAIT:<초>
+    - setting -> SHELL:sed ... + TAG 에 setting_change(하네스가 setting.ini 를 통째로 백업·원복하므로 원복 행은 넣지 않는다)
+    - psu 로 전압을 내렸다 되돌리는 구간 -> WAIT:120 다음 ACC_BLINK:<초> 한 스텝. 랙은 ACC OFF 와 ON 을 따로 걸 수 없어서,
+      그 구간의 로그 판정(CHECK·ABSENT)은 ACC_BLINK 뒤로 모은다. 그 구간에 셸 판정이 있으면 랙으로 못 옮긴다.
+    """
     rows, skipped = [], []
     for c in xvd_cases:
-        steps, n, bad = [], 0, ""
+        steps, n, bad, setting, in_off, off_at, off_sleep = [], 0, "", False, False, None, 0
+
+        def chk(st, first):
+            return (n, st["pattern"], "CHECK", st["pattern"], int(st.get("timeout") or 120), "ACTION" if first else "PREV_STEP", "REGEX", None)
+
+        after_blink = 0
         for st in c["steps"]:
             do = st["do"]
             if do == "reboot":
-                steps.append(A("HARD_REBOOT"))
+                steps.append(A("REBOOT"))
+                after_blink = 0
             elif do == "setting":
                 add = st.get("add") or {}
                 for k, v in (st.get("set") or {}).items():
-                    steps.append(A("SETTING_ADD:%s=%s@%s" % (k, v, add[k]) if k in add else "SETTING:%s=%s" % (k, v)))
+                    v = str(v)
+                    if not RE_SED_SAFE.match(k) or not RE_SED_SAFE.match(v) or not RE_SED_SAFE.match(str(add.get(k, ""))):
+                        bad = "설정 값에 sed 로 옮기기 어려운 글자가 있음: %s=%s" % (k, v)
+                        break
+                    if k in add:      # 있으면 값만 바꾸고, 없으면 기준 키 다음 줄에 넣는다
+                        cmd = "grep -q '^%s=' %s && sed -i 's/^%s=.*/%s=%s/' %s || sed -i '/^%s=/a %s=%s' %s" % (
+                            k, XVD_INI, k, k, v, XVD_INI, add[k], k, v, XVD_INI)
+                    else:
+                        cmd = "sed -i 's/^%s=.*/%s=%s/' %s" % (k, k, v, XVD_INI)
+                    steps.append(A("SHELL:" + cmd))
+                    setting = True
+                if bad:
+                    break
             elif do == "psu":
-                steps.append(A("ACC_ON" if st.get("restore") else "ACC_OFF_KEEP_POWER"))
+                if st.get("restore"):
+                    if in_off:
+                        steps[off_at] = A("ACC_BLINK:%d" % (XVD_ACC_OFF_S + off_sleep))
+                        in_off = False
+                elif not in_off:
+                    steps.append(A("WAIT:%d" % XVD_BOOT_SETTLE_S))
+                    steps.append(None)                       # ACC_BLINK 자리. 끊어 둔 시간은 되돌리는 스텝에서 정한다
+                    in_off, off_at, off_sleep, after_blink = True, len(steps) - 1, 0, 0
             elif do == "sleep":
-                steps.append(A("WAIT:%d" % int(float(st.get("seconds") or 10))))
+                if in_off:
+                    off_sleep += int(float(st.get("seconds") or 10))
+                else:
+                    steps.append(A("WAIT:%d" % int(float(st.get("seconds") or 10))))
             elif do == "shell":
+                if in_off:
+                    bad = "ACC 를 끊은 상태에서 하는 셸 판정이 있어 랙으로 못 옮김(랙은 ACC_BLINK 가 끝나야 다음 스텝으로 간다)"
+                    break
                 n += 1
                 steps.append(SC(n, st["cmd"], st["expect"]))
             elif do == "wait":
                 n += 1
-                steps.append(C(n, st["pattern"], int(st.get("timeout") or 120), match="REGEX"))
+                steps.append(chk(st, after_blink == 0))
+                after_blink += 1
             elif do == "absent":
                 n += 1
                 steps.append((n, "없어야 함: " + st["pattern"], "ABSENT", st["pattern"], None, "ACTION", "REGEX", "TC"))
             else:
                 bad = "스텝 종류 %s 는 랙으로 못 옮김(회사 PC 전용)" % do
                 break
+        if not bad and in_off:
+            bad = "전압을 내린 뒤 되돌리는 스텝이 없음"
         if bad or not steps:
             skipped.append("%s: %s" % (c["id"], bad or "스텝 없음"))
             continue
-        acts = sorted(set(str(x[3]).split(":")[0] for x in steps if x[2] == "ACTION"))
         note = ("자동 반영(XVD-302): %s / 회사 PC %s 에서 검증1 통과, 검증2 동의 / 판정 스텝의 명령·기대값은 그때 그대로(기대값은 실제 출력으로 검산) / "
-                "ACTION 은 회사 PC 실행기 스텝을 옮긴 이름(%s)이라 랙 하네스의 이름으로 바꿔 넣어야 함 / CHECK·ABSENT 는 정규식" % (
-                    c["issue"], c.get("device"), ", ".join(acts) or "없음"))
+                "ACTION 은 랙 xvd302-harness 이름으로 옮김" % (c["issue"], c.get("device")))
+        if any(x[3].startswith("ACC_BLINK") for x in steps if x[2] == "ACTION"):
+            note += " / 회사 PC 에서는 전원공급기를 11.5V 로 내려 ACC OFF 를 만들었고(OBDPRO 전원), ACC 를 끊은 동안의 로그 판정을 ACC_BLINK 뒤로 모음. ACC 를 끊으면 Guard 로 가는 설정이어야 함"
+        if any("sed -i '/^" in x[3] for x in steps if x[2] == "ACTION"):
+            note += " / 설정에 없는 키를 넣는 sed 는 랙 장비에서 아직 안 돌려 봄"
         new = case(c["issue"], int(c["id"].rsplit("_", 1)[1]), "XVD", safe_name(c["name"].split(" ", 1)[-1]),
                    "[%s] %s" % (c["issue"], c.get("purpose") or ""), steps, note)
+        if setting:
+            for r in new:
+                r[15] = "setting_change," + r[15]            # 일감 번호가 맨 뒤에 오게 앞에 붙인다(검사·manifest 가 맨 뒤를 읽는다)
         rows += new
     return rows, skipped
 
@@ -314,7 +365,7 @@ def publish_sheet(rows, sheet, man_path, needs):
         digest, built, msg = hashlib.sha256(open(sheet, "rb").read()).hexdigest(), datetime.now().astimezone().replace(microsecond=0).isoformat(), "만듦"
     manifest = {"file": os.path.basename(sheet), "sha256": digest, "builtAt": built, "cases": ids, "rows": len(rows),
                 "issues": sorted(set(r[15].split(",")[-1] for r in rows)), "needs": needs, "harness": "xvd302-harness",
-                "actions": "ACTION 값은 회사 PC 실행기 스텝 이름이다. README 의 'XVD-302' 절에 뜻이 있다."}
+                "actions": "ACTION 값은 랙 xvd302-harness 의 이름이다(SHELL, WAIT, REBOOT, ACC_BLINK). README 의 'XVD-302' 절 참고."}
     if manifest != old_man:
         with open(man_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest, f, ensure_ascii=False, indent=2)
