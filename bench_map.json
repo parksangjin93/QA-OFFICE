@@ -83,6 +83,17 @@
       "xvd302_vz"
     ]
   },
+  "verify_pick": {
+    "_comment": "검증1 장비 추천 규칙(2026-12-24). 고를 장비가 둘 이상인 설정만 적는다. names: 커밋 제목·바뀐 파일 경로에서 그 제품을 가리키는 말. 한 제품만 가리키면 그 장비, 아니면 default. 추천일 뿐 다른 장비도 누를 수 있다.",
+    "CRX": {
+      "default": "crx3212",
+      "names": {
+        "crx3212": ["crx3212"],
+        "trx3208": ["trx3208", "trx"],
+        "vmc8pro": ["vmc8pro", "vmc"]
+      }
+    }
+  },
   "build_products": {
     "_comment": "현황판 빌드 시작 버튼. 브랜치 -> push-fw-unattended.ps1 의 -Product. 사용자가 2026-12-15 에 준 명령 두 개.",
     "xvd302_xt_dev": "XVD-302",

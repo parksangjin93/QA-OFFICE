@@ -279,6 +279,47 @@ def _verify_devices(job):
     return [str(x) for x in (m.get(str(job.get("config") or "")) or [])]
 
 
+def device_pick(job, devices):
+    """검증1 장비 추천. 고를 장비가 둘 이상인 설정(bench_map.json 의 verify_pick 에 있는 것)에서만 쓴다.
+
+    규칙: 바뀐 파일 경로나 커밋 제목(절반 이상)이 한 제품만 가리키면 그 제품, 아니면(공통 코드) 대표 제품.
+    여러 제품을 가리키면 대표 제품(그 안에 없으면 첫 제품)으로 하고 나머지는 직접 시험 몫으로 알린다.
+    추천일 뿐이고 막지는 않는다. 돌려주는 값: {device, why, others} 또는 None.
+    """
+    if len(devices) < 2:
+        return None
+    try:
+        rule = (json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("verify_pick") or {}).get(str(job.get("config") or ""))
+    except Exception:
+        rule = None
+    if not isinstance(rule, dict):
+        return None
+    titles = [str(c.get("title") or "") for c in (job.get("commits") or []) if isinstance(c, dict)]
+    files = [str(f) for f in ((job.get("inputs") or {}).get("files") or [])]
+    # 일감 번호(CRX3212-705)는 모든 커밋 제목에 들어 있어서 제품 이름으로 세지 않는다.
+    titles = [re.sub(r"\b[A-Z][A-Z0-9]+-\d+\b", " ", t).strip() for t in titles]
+    hit = {}
+    for dv in devices:
+        for kw in (rule.get("names") or {}).get(dv) or [dv]:
+            pat = re.compile(r"(?<![a-z0-9])%s(?![a-z])" % re.escape(str(kw).lower()))
+            in_files = [f for f in files if pat.search(f.lower())]
+            in_titles = [t for t in titles if pat.search(t.lower())]
+            # 커밋 여러 개 중 하나가 지나가며 언급한 것은 세지 않는다: 제목은 절반 이상이 가리켜야 한다.
+            if in_files:
+                hit.setdefault(dv, in_files[0][:60])
+            elif in_titles and len(in_titles) * 2 >= len(titles):
+                hit.setdefault(dv, in_titles[0][:60])
+    named = [d for d in devices if d in hit]
+    default = rule.get("default") if rule.get("default") in devices else devices[0]
+    if len(named) == 1:
+        return {"device": named[0], "others": [], "why": "바뀐 파일이나 커밋 제목이 이 제품만 가리킴 (%s)" % hit[named[0]]}
+    if not named or len(named) == len(devices):
+        return {"device": default, "others": [], "why": "제품 공통 변경. 대표 제품으로 검증"}
+    pick = default if default in named else named[0]
+    others = [d for d in named if d != pick]
+    return {"device": pick, "others": others, "why": "%s 전용 변경이 섞임. 한 대만 자동 검증하고 %s 는 직접 시험으로" % (", ".join(named), ", ".join(others))}
+
+
 def _can_start(job):
     """현황판에서 지금 시작 버튼을 눌러도 되는 검증 단계. 없으면 None."""
     steps = job.get("steps") or {}
@@ -582,6 +623,10 @@ def act_verify_request(body):
     if step == "verify2" and _verify2_empty(job):
         raise Refused(V2_NONE_MSG)
     job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
+    pk = device_pick(job, devices) if step == "verify1" else None
+    if pk:
+        # 추천과 다르게 골랐는지 남긴다(규칙이 맞는지 나중에 보려고).
+        job["verifyRequest"]["pick"] = {"suggest": pk["device"], "followed": pk["device"] == device, "why": pk["why"]}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다.%s" % (
         REQ_LABEL[step], device or "장비 지정 없음", alt_note)}
@@ -1249,6 +1294,13 @@ def _job_row_request(row, job):
         except Exception:
             row["deviceHarness"] = {}
         row["deviceBlocked"] = dict((d, w) for d, w in blocked.items() if w)
+        pk = device_pick(job, row["devices"])
+        if pk:
+            if blocked.get(pk["device"]):
+                # 추천 장비가 지금 안 되면 되는 장비 중 첫째를 차선으로 알려준다.
+                alt = [d for d in row["devices"] if not blocked.get(d)]
+                pk = dict(pk, alt=alt[0] if alt else None)
+            row["devicePick"] = pk
     row["canStart"] = can
     return row
 

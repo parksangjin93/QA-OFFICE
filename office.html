@@ -758,10 +758,23 @@ h1,h2{margin:0}
         };
         now.appendChild(sk);
       }
-      if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) {
+      var pk = j.canStart === 'verify1' ? j.devicePick : null;
+      if (pk) {
+        var pn = document.createElement('div');
+        pn.textContent = '추천 장비: ' + pk.device + ' — ' + pk.why + (pk.alt !== undefined ? (pk.alt ? '. 지금은 연결이 안 돼 ' + pk.alt + ' 가 차선' : '. 지금은 되는 장비가 없음') : '');
+        pn.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#1d4ed8;font-size:12px'; now.appendChild(pn);
+      }
+      // 추천 장비 버튼을 맨 앞에 둔다.
+      var dvs = (j.devices || []).slice();
+      if (pk) dvs.sort(function (x, y) { return (y === pk.device) - (x === pk.device); });
+      if (j.canStart === 'verify1') dvs.forEach(function (dv) {
         var why = (j.deviceBlocked || {})[dv];
         if (!why && (j.deviceHarness || {})[dv]) { var hn = document.createElement('div'); hn.textContent = dv + ': 하네스 도는 중 (' + j.deviceHarness[dv] + ' 시작). 누르면 회차가 끝난 뒤 시작합니다.'; hn.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#6b6558;font-size:12px'; now.appendChild(hn); }
-        if (!why) { now.appendChild(reqBtn(j, 'verify1', false, dv)); return; }
+        if (!why) {
+          var rb = reqBtn(j, 'verify1', false, dv);
+          if (pk && pk.device === dv) { rb.style.background = '#1d4ed8'; rb.style.color = '#fff'; }
+          now.appendChild(rb); return;
+        }
         var bl = document.createElement('div'); bl.textContent = dv + ' 연결 안 됨: ' + why;
         bl.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#b42318;font-size:12px'; now.appendChild(bl);
       });
