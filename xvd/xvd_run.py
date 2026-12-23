@@ -3,6 +3,7 @@
 
   python xvd_run.py state <장비>                 읽기만: 버전, setting.ini md5, 지금 syslog 파일
   python xvd_run.py run   <장비> <spec.json>     TC 를 차례로 실행하고 실행 폴더에 로그와 결과를 남긴다
+  python xvd_run.py preflight <장비>             읽기만: 검증을 시작해도 되는 상태인지 본다. 문제가 있으면 종료 코드 1
   python xvd_run.py psu_state                    읽기만: PSU 설정·측정값, 잠금 파일
   python xvd_run.py psu_recover                  앞 실행이 죽어서 전압이 내려간 채 남았으면 잠금에 적힌 처음 전압으로 되돌린다
 
@@ -995,6 +996,34 @@ def cmd_state(name):
     print(out)
 
 
+def cmd_preflight(name):
+    """검증1 을 시작하기 전에 보는 장비 상태. 읽기만 하고 아무것도 바꾸지 않는다.
+    결과는 JSON 한 줄({"ok", "problems", "version"})로 찍고, 문제가 있으면 종료 코드 1."""
+    problems, version = [], ""
+    a = Adb(DUTS[name]["serial"])
+    if not a.alive():
+        problems.append("adb 연결 없음(%s). 전원과 USB 를 확인" % DUTS[name]["serial"])
+    else:
+        rc, out = a.sh("cat /version", 20)
+        version = out.strip().splitlines()[0][:60] if rc == 0 and out.strip() else ""
+        if not version:
+            problems.append("버전을 읽지 못함. 부팅이 끝났는지 확인")
+        rc, out = a.sh(f"ls {BAK} {BAK_SD} 2>/dev/null", 20)
+        left = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("/")]
+        if left:
+            problems.append("앞 실행의 설정 백업이 남아 있음(%s). 설정 원복이 안 끝난 상태" % ", ".join(left))
+        rc, out = a.sh(f"grep -c '^{WS_KEY}=.*:{WS_PORT}/' {INI}", 20)
+        if out.strip().splitlines()[-1:] not in ([], ["0"]) and rc == 0:
+            problems.append("%s 이 시험용 가짜 서버 주소로 남아 있음" % WS_KEY)
+        rc, out = a.sh(f"[ -s {INI} ] && echo OK", 20)
+        if "OK" not in out:
+            problems.append("setting.ini 가 없거나 비어 있음")
+    if PSU_LOCK.exists():
+        problems.append("전원공급기 전압을 바꿔 둔 잠금이 남아 있음(%s)" % PSU_LOCK.name)
+    print(json.dumps({"ok": not problems, "dut": name, "version": version, "problems": problems}, ensure_ascii=False))
+    raise SystemExit(0 if not problems else 1)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "psu_state":
         print(json.dumps({"psu": psu_sample(), "lock": psu_lock_read(), "mate_busy": psu_mate_busy()}, ensure_ascii=False, indent=1))
@@ -1006,6 +1035,8 @@ if __name__ == "__main__":
         raise SystemExit(__doc__)
     if sys.argv[1] == "state":
         cmd_state(sys.argv[2])
+    elif sys.argv[1] == "preflight":
+        cmd_preflight(sys.argv[2])
     elif sys.argv[1] == "run":
         Runner(sys.argv[2], sys.argv[3]).run()
     else:
