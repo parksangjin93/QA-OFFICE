@@ -54,7 +54,7 @@ KST = timezone(timedelta(hours=9))
 LABEL = {"verify1": "검증1", "verify2": "검증2"}
 DEFAULTS = {"claudeArgs": ["-p"], "by": {"verify1": "rack-A", "verify2": "rack-B"},
             "busyProcesses": ["run_all", "run_until", "pytest"], "timeoutMin": {"verify1": 360, "verify2": 90},
-            "maxParallel": {"verify1": 1}, "groups": {}}
+            "maxParallel": {"verify1": 1}, "groups": {}, "steps": ["verify1", "verify2"]}
 
 
 def now_iso():
@@ -107,10 +107,20 @@ def busy_lines(names):
 
 def lock_held(lock, max_min):
     """다른 검증이 돌고 있으면 그 내용을 돌려준다. 너무 오래된 잠금은 무시한다."""
+    if not os.path.exists(lock):
+        return None
     try:
         cur = load_json(lock)
+        if not isinstance(cur, dict):
+            raise ValueError("잠금 내용이 객체가 아님")
     except (OSError, ValueError):
-        return None
+        # 다른 쪽이 갱신하는 순간이거나 깨진 파일이다. 지우지 않고 잠긴 것으로 본다(다음 주기에 다시 읽는다).
+        # 파일 수정 시각까지 오래됐을 때만 죽은 잠금으로 본다.
+        try:
+            age = (time.time() - os.path.getmtime(lock)) / 60
+        except OSError:
+            return None        # 읽는 사이에 지워졌다
+        return None if age > max_min + 30 else {"job": None, "step": "?", "unreadable": True}
     try:
         age = (datetime.now(KST) - datetime.fromisoformat(cur["at"])).total_seconds() / 60
     except Exception:
@@ -384,6 +394,12 @@ def main():
         print("검토함 폴더에 닿지 않습니다: " + base)
         return 2
     try:
+        os.makedirs(os.path.join(base, "status"), exist_ok=True)
+        os.listdir(os.path.join(base, "status"))
+    except OSError as e:
+        print("검토함 status 폴더를 읽지 못해 시작하지 않습니다(도는 검증·하네스를 볼 수 없음): %s" % type(e).__name__)
+        return 2
+    try:
         conf = dict(DEFAULTS, **load_json(args.config))
     except FileNotFoundError:
         print("설정 파일이 없습니다: %s (만드는 법은 이 파일 맨 위 설명)" % args.config)
@@ -401,15 +417,18 @@ def main():
     # 다른 PC 장비의 검증1 요청은 건드리지 않는다(2026-12-23). 장비 이름이 이 PC 설정의 groups 에 있어야 집는다.
     # groups 가 비어 있는 설정(예전 방식)과 장비 이름이 없는 요청은 전처럼 집는다. 검증2 는 장비를 안 써서 가리지 않는다.
     my_devs = set(conf.get("groups") or {})
+    my_steps = set(conf.get("steps") or LABEL)       # 이 PC 가 집는 단계. 랙은 ["verify1"] 만 둔다(검증2 는 회사 PC).
 
     def _mine(job):
         req = job["verifyRequest"]
         dev = str(req.get("device") or "")
+        if req.get("step") not in my_steps:
+            return False
         return req.get("step") != "verify1" or not dev or not my_devs or dev in my_devs
     others = [r for r in rows if not _mine(r[2])]
     rows = [r for r in rows if _mine(r[2])]
     for _, _p, j in others:
-        print("다른 PC 장비 요청이라 건드리지 않음: %s (%s)" % (j.get("id"), j["verifyRequest"].get("device")))
+        print("이 PC 가 집지 않는 요청: %s (%s, %s)" % (j.get("id"), j["verifyRequest"].get("step"), j["verifyRequest"].get("device")))
     # 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15). 검증2 끼리는 한 번에 하나다.
     # 검증1 은 릴레이 묶음마다 잠금을 따로 둔다(2026-12-18). 묶음이 다른 장비끼리는 maxParallel 개까지 같이 돈다.
     locks = {"verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
@@ -452,6 +471,11 @@ def main():
     stamp = time.strftime("%H:%M")
     # 요청 순서대로 보되, 그 단계의 잠금이 비어 있는 첫 요청을 잡는다. 못 잡은 요청에는 기다리는 이유를 적는다.
     picked, hits, active = None, None, v1_active(base, t_v1)
+    me = socket.gethostname()
+
+    def mine_v1(act):
+        """잠금 가운데 이 PC 가 돌리는 검증1. 하네스가 잡은 것과 다른 PC 의 검증1 은 동시 실행 수에 넣지 않는다."""
+        return [c for _, c in act if c.get("step") not in ("harness", "?") and c.get("host") in (None, me)]
     for _, job_path, job in rows:
         step = job["verifyRequest"]["step"]
         if step == "verify2":
@@ -465,17 +489,26 @@ def main():
             dev = str(job["verifyRequest"].get("device") or "")
             grp = group_of(conf, dev)
             same = [cur for g, cur in active if g in ("*", grp)]
+            if same and same[0].get("step") == "harness":
+                update_request(job_path, waiting="하네스 도는 중 (%s 시작, %s 확인). 하네스 회차가 끝나면 시작합니다."
+                               % (str(same[0].get("startedAt") or same[0].get("at") or "?")[11:16], stamp))
+                print("하네스가 잠금을 잡고 있음(%s): %s" % (grp, job.get("id")))
+                continue
+            if same and same[0].get("unreadable"):
+                update_request(job_path, waiting="잠금 파일을 읽지 못해 잠긴 것으로 봄. 다음 주기에 다시 확인 (%s 확인)" % stamp)
+                print("잠금 파일을 읽지 못함(%s): %s" % (grp, job.get("id")))
+                continue
             if same:
                 update_request(job_path, waiting="릴레이를 같이 쓰는 장비로 다른 검증1 이 도는 중: %s (%s 확인)" % (same[0].get("job"), stamp))
                 print("같은 묶음(%s)의 검증1 이 도는 중: %s" % (grp, job.get("id")))
                 continue
-            if len(active) >= max_v1:
-                update_request(job_path, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(active), max_v1, stamp))
+            if len(mine_v1(active)) >= max_v1:
+                update_request(job_path, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(mine_v1(active)), max_v1, stamp))
                 print("검증1 동시 실행 한도: " + str(job.get("id")))
                 continue
             if hits is None:
                 hits = busy_lines(conf.get("busyProcesses"))
-            mine = busy_for(conf, hits, dev, bool(active))
+            mine = busy_for(conf, hits, dev, bool(mine_v1(active)))
             if mine:
                 update_request(job_path, waiting="이 장비(또는 같은 묶음)로 하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
                 print("하네스가 도는 중: " + mine[0])
@@ -503,7 +536,7 @@ def main():
                             "at": now_iso()}, int(conf["timeoutMin"].get(step, 360))):
         print("다른 실행이 방금 잠금을 잡음: " + os.path.basename(lock))
         return 0
-    if step == "verify1" and len(v1_active(base, t_v1)) > max_v1:
+    if step == "verify1" and len(mine_v1(v1_active(base, t_v1))) > max_v1:
         # 예약 작업이 겹쳐 돌면 둘이 같이 한도 아래로 보고 잡을 수 있다. 잡은 뒤 다시 세어 넘으면 놓는다.
         try:
             os.remove(lock)
