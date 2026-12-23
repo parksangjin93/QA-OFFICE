@@ -380,6 +380,10 @@ def pending(base):
     return rows
 
 
+def my_steps_check(conf):
+    return set(conf.get("steps") or LABEL)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):      # 콘솔이 못 찍는 글자 때문에 죽지 않게. pythonw 로 돌면 둘 다 None 이다.
         if stream is not None and hasattr(stream, "reconfigure"):
@@ -464,6 +468,30 @@ def main():
             h = sha256(os.path.join(base, "tools", name))
             mark = "pin 없음" if name not in pin else ("pin 과 같음" if str(pin[name]).lower() == h else "pin 과 다름 — 시작하지 않는다")
             print('  "%s": "%s"   [%s]' % (name, h, mark))
+        # 검증을 띄울 때 이 파일 옆에서 불러오는 모듈. 없으면 요청을 집은 뒤에야 멈추므로 여기서 미리 본다.
+        for mod, why in (("claude_auth", "Claude 를 띄우지 못한다"), ("verify_report", "작업 폴더를 만들지 못한다")):
+            try:
+                m = __import__(mod)
+                extra_note = " (로그인 토큰: %s)" % m.source() if mod == "claude_auth" else ""
+                print("%s.py: 있음%s" % (mod, extra_note))
+            except Exception as e:
+                print("%s.py: 불러오지 못함 (%s) — %s" % (mod, type(e).__name__, why))
+        for mod in ("draft_skeleton", "regress_candidates"):
+            if "verify2" in my_steps_check(conf):
+                try:
+                    __import__(mod)
+                    print("%s.py: 있음" % mod)
+                except Exception as e:
+                    print("%s.py: 불러오지 못함 (%s) — 검증2 뒤 초안 뼈대·회귀 후보를 못 만든다(검증 결과는 그대로)" % (mod, type(e).__name__))
+        fw_roots = []
+        try:
+            import verify_report as _vr
+            fw_roots = sorted(set(list(getattr(_vr, "FW_ROOTS", {}).values()) + [getattr(_vr, "XVD_ARTIFACTS", "")]))
+        except Exception:
+            pass
+        for r in fw_roots:
+            if r:
+                print("FW 폴더 %s: %s" % ("읽힘" if os.path.isdir(r) else "안 읽힘", r))
         print("이 스크립트 위치: %s" % os.path.abspath(__file__))
         return 0
     if not rows:
