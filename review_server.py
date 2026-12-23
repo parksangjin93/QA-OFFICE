@@ -423,6 +423,65 @@ def _xvd_alt_build(job):
 
 
 _DEV_SEEN = {"at": 0, "adb": None, "coterm": None}
+_CT_SEEN = {}      # CoTerm 주소 -> {"at", "consoles"({포트: 항목} 또는 None), "pdu"({채널: 켜짐} 또는 None)}
+_RX_SEEN = {}      # (주소, 포트) -> {"rx", "changed"(수신량이 마지막으로 늘어난 시각), "n"(본 횟수)}
+CONSOLE_QUIET_S = 180
+
+
+def _coterm_call(url, name):
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(req, timeout=3) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return "".join(str(x.get("text", "")) for x in ((data.get("result") or {}).get("content") or []) if isinstance(x, dict))
+
+
+def _coterm_state(url):
+    """CoTerm 에서 콘솔 목록(console_list)과 릴레이 상태(power_status)를 읽기만 한다. 30초 동안 기억한다."""
+    c = _CT_SEEN.get(url)
+    if c and time.time() - c["at"] < 30:
+        return c
+    c = {"at": time.time(), "consoles": None, "pdu": None}
+    try:
+        c["consoles"] = dict((str(x.get("port", "")).upper(), x) for x in json.loads(_coterm_call(url, "console_list") or "[]"))
+        for port, x in c["consoles"].items():
+            h = _RX_SEEN.setdefault((url, port), {"rx": None, "changed": time.time(), "n": 0})
+            if x.get("rx_bytes") != h["rx"]:
+                h.update(rx=x.get("rx_bytes"), changed=time.time())
+            h["n"] += 1
+    except Exception:
+        c["consoles"] = None
+    try:
+        st = json.loads(_coterm_call(url.rstrip("/") + "/PDU", "power_status"))
+        c["pdu"] = dict((int(x["n"]), bool(x.get("on"))) for x in st.get("ch") or []) if st.get("open", True) else None
+    except Exception:
+        c["pdu"] = None
+    _CT_SEEN[url] = c
+    return c
+
+
+def _console_blocked(chk):
+    """콘솔로 붙는 장비(CRX 계열·XVM508·IX3000)의 연결 상태. 장비에는 아무것도 보내지 않는다."""
+    url, port = str(chk.get("coterm") or ""), str(chk.get("console") or "").upper()
+    st = _coterm_state(url)
+    if st["consoles"] is None:
+        return ["CoTerm 이 응답하지 않음(%s)" % url.split("//")[-1].split("/")[0]]
+    why, con = [], st["consoles"].get(port)
+    if con is None:
+        why.append("%s 콘솔이 CoTerm 에 열려 있지 않음" % port)
+    elif not con.get("connected"):
+        why.append("%s 콘솔이 CoTerm 에서 연결 끊김" % port)
+    else:
+        h = _RX_SEEN.get((url, port)) or {}
+        if h.get("n", 0) >= 2 and time.time() - h.get("changed", time.time()) > CONSOLE_QUIET_S:
+            why.append("%s 콘솔에 %d분째 출력이 없음(장비가 꺼졌거나 멈췄을 수 있음)" % (port, (time.time() - h["changed"]) // 60))
+    if st["pdu"] is not None:
+        for label in ("vcc", "acc"):
+            ch = chk.get(label)
+            if ch and st["pdu"].get(int(ch)) is False:
+                why.append("%s 릴레이(CH%s)가 꺼져 있음" % (label.upper(), ch))
+    return why
 ADB_EXE = r"C:\adb\adb.exe"
 V2_NONE_MSG = "검증1 에서 판정된 TC 가 없습니다(전부 미실행). 검증2 가 다시 볼 것이 없습니다. 검증1 을 다시 돌려야 합니다."
 
@@ -432,6 +491,7 @@ def _device_blocked(device):
 
     bench_map.json 의 verify_checks 에 적힌 장비만 본다: adb(시리얼이 adb devices 에 device 로 보여야 함),
     coterm(릴레이를 쥔 CoTerm 의 로컬 주소가 응답해야 함). 30초 동안 기억한다.
+    console 이 적힌 장비(콘솔로 붙는 장비)는 CoTerm 의 콘솔 목록과 릴레이 상태로 본다(_console_blocked).
     """
     try:
         chk = (json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("verify_checks") or {}).get(device)
@@ -439,6 +499,11 @@ def _device_blocked(device):
         return ""
     if not isinstance(chk, dict):
         return ""
+    if chk.get("console"):
+        try:
+            return ", ".join(_console_blocked(chk))
+        except Exception:
+            return ""
     c = _DEV_SEEN
     if time.time() - c["at"] > 30:
         try:

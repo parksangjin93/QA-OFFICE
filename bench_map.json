@@ -109,6 +109,12 @@
     "xvd302_vz": {
       "adb": "0014441",
       "coterm": true
-    }
+    },
+    "_comment_console": "콘솔로 붙는 장비(2026-12-24). coterm: 그 콘솔을 쥔 CoTerm 주소, console: COM 포트, acc/vcc: 그 CoTerm 릴레이의 채널. CoTerm 에서 읽기만 한다: 콘솔이 열려 있고 연결됐는지, 수신량이 늘고 있는지(3분 넘게 그대로면 조용함), 릴레이가 켜져 있는지. 값은 C:\\qa-bench\\bench\\config\\duts.yaml 과 같아야 한다.",
+    "crx3212": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM6", "acc": 2, "vcc": 1},
+    "trx3208": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM3", "acc": 4, "vcc": 5},
+    "vmc8pro": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM4", "acc": 4, "vcc": 3},
+    "xvm508": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM5", "acc": 8, "vcc": 7},
+    "ix3000": {"coterm": "http://127.0.0.1:8767/mcp", "console": "COM10", "acc": 4, "vcc": 5}
   }
 }
