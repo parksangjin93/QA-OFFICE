@@ -1142,6 +1142,37 @@ def close_info():
     return _CLOSE
 
 
+_HLOCK = {"at": 0, "rows": []}
+
+
+def harness_locks():
+    """하네스가 잡고 있는 장비 잠금(status\\verify_trigger_v1_<묶음>.lock 가운데 step 이 harness 인 것).
+    검증 실행기와 같은 기준으로 390분 넘게 갱신이 없으면 죽은 것으로 보고 뺀다. 20초 동안 기억한다."""
+    if time.time() - _HLOCK["at"] < 20:
+        return _HLOCK["rows"]
+    import glob as _glob
+    rows = []
+    for p in sorted(_glob.glob(os.path.join(BASE, "status", "verify_trigger_v1_*.lock"))):
+        try:
+            cur = json.loads(read_text(p))
+        except Exception:
+            continue                      # 갱신하는 순간이면 다음에 다시 읽는다
+        if not isinstance(cur, dict) or cur.get("step") != "harness":
+            continue
+        try:
+            age = (datetime.now().astimezone() - datetime.fromisoformat(str(cur.get("at")))).total_seconds() / 60
+        except Exception:
+            age = None
+        if age is not None and age > 390:
+            continue
+        rows.append({"group": os.path.basename(p)[len("verify_trigger_v1_"):-len(".lock")], "device": str(cur.get("device") or ""),
+                     "host": str(cur.get("host") or ""), "startedAt": str(cur.get("startedAt") or cur.get("at") or ""),
+                     "at": str(cur.get("at") or ""), "note": str(cur.get("note") or "")[:80],
+                     "quiet": bool(age is not None and age > 25)})
+    _HLOCK.update(at=time.time(), rows=rows)
+    return rows
+
+
 def _job_row_request(row, job):
     """시작 요청 상태와, 사람이 봐야 하는 검증 결과를 줄에 붙인다."""
     st1 = (job.get("steps") or {}).get("verify1")
@@ -1212,6 +1243,11 @@ def _job_row_request(row, job):
         row["request"] = {"step": "verify2", "state": "대상 없음", "at": None, "device": None, "why": V2_NONE_MSG}
     if can == "verify1":
         blocked = dict((d, _device_blocked(d)) for d in row["devices"])
+        try:
+            hl = dict((h["device"], h["startedAt"][11:16]) for h in harness_locks())
+            row["deviceHarness"] = dict((d, hl[d]) for d in row["devices"] if d in hl)
+        except Exception:
+            row["deviceHarness"] = {}
         row["deviceBlocked"] = dict((d, w) for d, w in blocked.items() if w)
     row["canStart"] = can
     return row
@@ -1326,6 +1362,10 @@ def load_pipeline(out):
         pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
+    try:
+        out["harnessLocks"] = harness_locks()
+    except Exception:
+        out["harnessLocks"] = []
     try:
         ci = close_info()
         out["closePending"], out["closeStats"] = ci["rows"], ci["stats"]

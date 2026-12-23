@@ -115,6 +115,7 @@ h1,h2{margin:0}
     <div id="regPending" style="margin:6px 0 0;font-size:13px"></div>
     <div id="ackStats" style="margin:4px 0 0;font-size:13px"></div>
     <div id="closePending" style="margin:4px 0 0;font-size:13px"></div>
+    <div id="harnessNow" style="margin:4px 0 0;font-size:13px"></div>
     <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
@@ -348,6 +349,7 @@ h1,h2{margin:0}
     renderRegPending((data.jobs || []).concat(data.regressArchived || []));
     renderAckStats(data.ackStats);
     renderClosePending(data.closePending || [], data.closeStats || {});
+    renderHarnessNow(data.harnessLocks || []);
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -584,6 +586,19 @@ h1,h2{margin:0}
       box.appendChild(line);
     });
   }
+  // 하네스가 잡고 있는 장비. 이 장비로 검증1 을 누르면 하네스 회차가 끝난 뒤에 시작한다.
+  function renderHarnessNow(rows) {
+    var box = $('harnessNow'); box.textContent = '';
+    if (!rows.length) return;
+    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '하네스 도는 중 ' + rows.length + '대'; box.appendChild(t);
+    rows.forEach(function (r) {
+      var s = document.createElement('span'); s.style.marginLeft = '10px';
+      s.textContent = (r.device || r.group) + ' (' + r.group + ', ' + (r.startedAt || '').slice(11, 16) + ' 시작' + (r.host ? ', ' + r.host : '') + ')';
+      if (r.note) s.title = r.note;
+      if (r.quiet) { s.style.color = '#b42318'; s.textContent += ' 갱신 끊김 ' + (r.at || '').slice(11, 16) + ' 이후'; }
+      box.appendChild(s);
+    });
+  }
   function renderAckStats(s) {
     var box = $('ackStats'); box.textContent = '';
     var n = VERDICTS.concat(['판정 없음']).reduce(function (a, k) { return a + ((s || {})[k] || 0); }, 0);
@@ -745,6 +760,7 @@ h1,h2{margin:0}
       }
       if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) {
         var why = (j.deviceBlocked || {})[dv];
+        if (!why && (j.deviceHarness || {})[dv]) { var hn = document.createElement('div'); hn.textContent = dv + ': 하네스 도는 중 (' + j.deviceHarness[dv] + ' 시작). 누르면 회차가 끝난 뒤 시작합니다.'; hn.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#6b6558;font-size:12px'; now.appendChild(hn); }
         if (!why) { now.appendChild(reqBtn(j, 'verify1', false, dv)); return; }
         var bl = document.createElement('div'); bl.textContent = dv + ' 연결 안 됨: ' + why;
         bl.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#b42318;font-size:12px'; now.appendChild(bl);

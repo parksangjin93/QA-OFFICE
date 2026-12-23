@@ -230,7 +230,13 @@ def rack():
         fam = "xvd" if "xvd" in str(d.get("harness") or "").lower() else "crx"
         files.append({"at": d.get("at"), "ended": d.get("endedAt") is not None, "dut": d.get("dut"), "product": d.get("product"),
                       "fw": d.get("fw"), "rc": fw_rc(d.get("fw")), "spec": d.get("spec"), "specSha": str(d.get("specSha256") or "")[:12],
-                      "group": d.get("group") or None, "fam": fam, "counts": counts, "_cases": d["cases"]})
+                      "group": d.get("group") or None, "fam": fam, "counts": counts, "_cases": d["cases"],
+                      # 검증1 뒤에 커밋 빌드 그대로 돈 회차는 랙이 fwKind 로 표시한다(2026-12-23). 없으면 예전 결과이고 정식 RC 다.
+                      "fwKind": d.get("fwKind") or "정식 RC", "fwSha": d.get("fwSha") or None, "afterJob": d.get("afterJob") or None})
+    # 커밋 빌드로 돈 실행은 정기 회귀(정식 RC) 통계에 섞지 않고 따로 모은다.
+    commit_runs = [{k2: v for k2, v in f.items() if not k2.startswith("_")} for f in files if f["fwKind"] != "정식 RC"]
+    commit_runs.sort(key=lambda r: str(r.get("at") or ""))
+    files = [f for f in files if f["fwKind"] == "정식 RC"]
     files.sort(key=lambda r: (r["fam"], str(r.get("at") or "")))
     rounds, cases = [], {}
     for f in files:
@@ -277,7 +283,8 @@ def rack():
         if f["spec"]:
             latest[f["spec"]] = f["specSha"]          # 시각 순이라 마지막 값이 가장 최근 실행의 시트 해시
     moved = load_json(os.path.join(RACK_RESULTS, "moved.json"), {}) or {}
-    return {"runs": runs, "rounds": rounds, "cases": cases, "specSha": latest, "moved": moved if isinstance(moved, dict) else {}}
+    return {"runs": runs, "rounds": rounds, "cases": cases, "specSha": latest, "moved": moved if isinstance(moved, dict) else {},
+            "commitRuns": commit_runs}
 
 
 OFFICE_PASS = re.compile(r"통과|pass|ok|정상|이상 없음", re.I)
