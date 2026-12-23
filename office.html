@@ -348,7 +348,7 @@ h1,h2{margin:0}
     renderJobs(data.jobs || []);
     renderRegPending((data.jobs || []).concat(data.regressArchived || []));
     renderAckStats(data.ackStats);
-    renderClosePending(data.closePending || [], data.closeStats || {});
+    renderClosePending(data.closePending || [], data.closeStats || {}, data.closeResults || {});
     renderHarnessNow(data.harnessLocks || []);
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
@@ -552,33 +552,46 @@ h1,h2{margin:0}
   // 보관된 일감을 어떻게 끝냈는지. 안 고른 것만 접힌 목록으로 보여 주고, 고르면 집계에 들어간다.
   var CLOSE_HOW = ['자동 검증 + 직접 시험', '자동 검증만', '직접 시험만', '시험 안 함', '다른 커밋으로 대체'];
   var closeOpen = false;
-  function renderClosePending(rows, stats) {
+  var CLOSE_RESULT = ['합격', '조건부 합격', '불합격', '판정 안 함'];
+  var CLOSE_NO_TEST = ['시험 안 함', '다른 커밋으로 대체'];
+  function renderClosePending(rows, stats, results) {
+    results = results || {};
     var box = $('closePending');
     var ae = document.activeElement; if (ae && box.contains(ae) && ae.tagName === 'SELECT') return;
     box.textContent = '';
     var done = CLOSE_HOW.reduce(function (a, k) { return a + (stats[k] || 0); }, 0);
     if (!rows.length && !done) return;
-    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '끝난 일감 ' + (done + rows.length) + '개'; box.appendChild(t);
+    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '끝난 일감 ' + (done + (stats['사유 없음'] || 0)) + '개'; box.appendChild(t);
     var r = document.createElement('span'); r.style.marginLeft = '8px';
     r.textContent = CLOSE_HOW.filter(function (k) { return stats[k]; }).map(function (k) { return k + ' ' + stats[k]; }).join(' · '); box.appendChild(r);
+    var r2 = document.createElement('span'); r2.style.marginLeft = '8px';
+    var rt = CLOSE_RESULT.filter(function (k) { return results[k]; }).map(function (k) { return k + ' ' + results[k]; }).join(' · ');
+    r2.textContent = rt ? '| 최종 결과: ' + rt : ''; if ((results['불합격'] || 0) > 0) r2.style.color = '#b42318'; box.appendChild(r2);
     if (!rows.length) return;
     var a = document.createElement('a'); a.href = '#'; a.style.cssText = 'margin-left:8px;color:#b54708;font-weight:600';
-    a.textContent = '마감 사유 안 고른 일감 ' + rows.length + '개 ' + (closeOpen ? '접기' : '펼치기');
-    a.onclick = function (ev) { ev.preventDefault(); closeOpen = !closeOpen; renderClosePending(rows, stats); }; box.appendChild(a);
+    a.textContent = '마감 사유·최종 결과 안 고른 일감 ' + rows.length + '개 ' + (closeOpen ? '접기' : '펼치기');
+    a.onclick = function (ev) { ev.preventDefault(); closeOpen = !closeOpen; renderClosePending(rows, stats, results); }; box.appendChild(a);
     if (!closeOpen) return;
     rows.forEach(function (j) {
       var line = document.createElement('div'); line.style.cssText = 'margin:3px 0 0 8px;font-size:12px';
-      var sel = document.createElement('select'); sel.style.cssText = 'font:inherit;margin-right:6px';
-      [''].concat(CLOSE_HOW).forEach(function (v) { if (!j.v1 && v.indexOf('자동 검증') === 0) return; var o = document.createElement('option'); o.value = v; o.textContent = v || '사유 고르기'; sel.appendChild(o); });
-      sel.onchange = async function () {
-        if (!sel.value) return;
-        try {
-          var res = await fetch('/api/job-close', { method: 'POST', body: JSON.stringify({ job: j.id, how: sel.value }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
-          var d = await res.json(); if (!d.ok) alert(d.message || '적지 못했습니다.');
-        } catch (e) { alert('서버에 닿지 않습니다.'); }
-        sel.blur(); poll();
-      };
-      line.appendChild(sel);
+      function mk(list, cur, hint, field) {
+        var sel = document.createElement('select'); sel.style.cssText = 'font:inherit;margin-right:6px';
+        [''].concat(list).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v || hint; sel.appendChild(o); });
+        sel.value = cur || '';
+        sel.onchange = async function () {
+          if (!sel.value) return;
+          var body = { job: j.id }; body[field] = sel.value;
+          try {
+            var res = await fetch('/api/job-close', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+            var d = await res.json(); if (!d.ok) alert(d.message || '적지 못했습니다.');
+          } catch (e) { alert('서버에 닿지 않습니다.'); }
+          sel.blur(); poll();
+        };
+        return sel;
+      }
+      line.appendChild(mk(CLOSE_HOW.filter(function (v) { return j.v1 || v.indexOf('자동 검증') !== 0; }), j.how, '사유 고르기', 'how'));
+      // 시험을 안 하고 끝낸 일감은 결과가 '판정 안 함'으로 정해져 있어 고를 것이 없다.
+      line.appendChild(mk(j.how && CLOSE_NO_TEST.indexOf(j.how) >= 0 ? ['판정 안 함'] : CLOSE_RESULT, j.result, '결과 고르기', 'result'));
       var tx = document.createElement('span');
       tx.textContent = (j.issueKey || j.id) + ' ' + j.sha + ' · ' + (j.at || '') + ' ' + (j.why || '') + ' · ' + (j.v1 ? '검증1 있음' : '검증1 없음') + ' · ' + (j.title || '');
       line.appendChild(tx);

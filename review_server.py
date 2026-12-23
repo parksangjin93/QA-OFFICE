@@ -1084,7 +1084,10 @@ def ack_stats():
 
 NO_DEVICE_RE = re.compile(r"^(\.gitlab-ci\.yml|\.gitlab/.*|ci/.*|bin/[^/]+\.py|.*\.md|docs?/.*|(.*/)?test_[^/]+\.py)$")
 CLOSE_HOW = ("자동 검증 + 직접 시험", "자동 검증만", "직접 시험만", "시험 안 함", "다른 커밋으로 대체")
-_CLOSE = {"at": 0, "rows": [], "stats": {}}
+# 최종 결과: 이 커밋의 수정을 받아들였는지. 시험을 안 한 일감은 '판정 안 함'으로 본다.
+CLOSE_RESULT = ("합격", "조건부 합격", "불합격", "판정 안 함")
+CLOSE_NO_TEST = ("시험 안 함", "다른 커밋으로 대체")
+_CLOSE = {"at": 0, "rows": [], "stats": {}, "results": {}}
 
 
 def skip_suggest(job):
@@ -1137,25 +1140,73 @@ def _close_how(job):
     return "시험 안 함" if (job.get("steps") or {}).get("verify1") == "검증 제외" else None
 
 
+def _close_result(job):
+    """최종 결과. 사람이 고른 값이 먼저고, 시험을 안 하고 끝낸 일감은 '판정 안 함'."""
+    res = (job.get("closed") or {}).get("result")
+    if res in CLOSE_RESULT:
+        return res
+    return "판정 안 함" if _close_how(job) in CLOSE_NO_TEST else None
+
+
+def _job_draft(jid, key):
+    """이 일감의 댓글 초안(검토함에 올라온 것만). 일감 id 가 적힌 초안이 먼저고, 없으면 같은 일감 번호의 게시 완료 초안."""
+    best = None
+    for box in ("drafts", "archive"):
+        try:
+            items = list_drafts(box)
+        except OSError:
+            continue
+        for it in items:
+            m = it.get("meta") or {}
+            if m.get("issueKey") != key or not key:
+                continue
+            rank = (m.get("job") == jid, m.get("state") == "게시 완료", str(m.get("createdAt") or ""))
+            if (rank[0] or rank[1]) and (best is None or rank > best[0]):
+                best = (rank, {"dir": it["dir"], "box": box, "state": m.get("state"), "posted": m.get("commentPosted"),
+                               "commentId": m.get("jiraCommentId")})
+    return best[1] if best else None
+
+
 def act_job_close(body):
-    """보관된 일감을 어떻게 끝냈는지 적는다. 검증 실적 집계에 쓴다."""
+    """보관된 일감을 어떻게 끝냈는지(마감 사유)와 최종 결과를 적는다. 둘 중 하나만 보내면 그것만 바꾼다."""
     jid = str(body.get("job") or "")
     if not re.match(r"^[A-Za-z0-9._-]+$", jid):
         raise ValueError("작업 id 형식이 아닙니다")
     path = os.path.join(BASE, "archive", "jobs", jid + ".json")
     if not os.path.isfile(path):
         raise ValueError("보관된 작업을 찾지 못했습니다")
-    how = str(body.get("how") or "")
-    if how not in CLOSE_HOW:
+    how, res = str(body.get("how") or ""), str(body.get("result") or "")
+    if not how and not res:
+        raise Refused("마감 사유나 최종 결과를 골라 주세요.")
+    if how and how not in CLOSE_HOW:
         raise Refused("마감 사유를 골라 주세요: " + " / ".join(CLOSE_HOW))
+    if res and res not in CLOSE_RESULT:
+        raise Refused("최종 결과를 골라 주세요: " + " / ".join(CLOSE_RESULT))
     job = json.loads(read_text(path))
     if how.startswith("자동 검증") and not job.get("verify1"):
         raise Refused("검증1 기록이 없는 일감입니다. 다른 사유를 골라 주세요.")
-    job["closed"] = {"how": how, "note": str(body.get("note") or "").strip()[:300], "at": now_iso()}
+    cur = dict(job.get("closed") or {})
+    if how:
+        cur["how"] = how
+    if res:
+        if (cur.get("how") or _close_how(job)) in CLOSE_NO_TEST and res != "판정 안 함":
+            raise Refused("시험을 안 하고 끝낸 일감은 '판정 안 함'만 적을 수 있습니다. 마감 사유를 먼저 바꿔 주세요.")
+        cur.update(result=res, resultAt=now_iso())
+    elif cur.get("how") in CLOSE_NO_TEST:
+        cur.pop("resultAt", None)
+        cur.pop("result", None)  # 시험 안 한 것으로 바꾸면 전에 적은 합격·불합격은 지운다
+    if "note" in body:
+        cur["note"] = str(body.get("note") or "").strip()[:300]
+    cur.setdefault("note", "")
+    cur["at"] = now_iso()
+    draft = _job_draft(jid, str(job.get("issueKey") or ""))
+    if draft:
+        cur["draft"] = draft
+    job["closed"] = cur
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     _CLOSE["at"] = 0
-    audit("job-close", jid, how)
-    return {"ok": True, "message": "마감 사유를 적었습니다: " + how}
+    audit("job-close", jid, "%s / %s" % (how or "-", res or "-"))
+    return {"ok": True, "message": "적었습니다: " + " / ".join(x for x in (how, res) if x)}
 
 
 def close_info():
@@ -1163,6 +1214,7 @@ def close_info():
     if time.time() - _CLOSE["at"] < 60:
         return _CLOSE
     rows, stats, root = [], dict((k, 0) for k in CLOSE_HOW + ("사유 없음",)), os.path.join(BASE, "archive", "jobs")
+    results = dict((k, 0) for k in CLOSE_RESULT + ("결과 없음",))
     try:
         names = sorted(os.listdir(root))
     except OSError:
@@ -1174,16 +1226,17 @@ def close_info():
             job = json.loads(read_text(os.path.join(root, n)))
         except Exception:
             continue
-        how = _close_how(job)
+        how, res = _close_how(job), _close_result(job)
         stats[how or "사유 없음"] += 1
-        if how:
+        results[res or "결과 없음"] += 1
+        if how and res:
             continue
         title = ((job.get("commits") or [{}])[0].get("title") or "")[:60]
         rows.append({"id": n[:-5], "issueKey": job.get("issueKey"), "sha": (job.get("sha") or "")[:8], "title": title,
                      "why": job.get("removedWhy"), "at": (job.get("removedAt") or "")[:10], "v1": bool(job.get("verify1")),
-                     "suggest": skip_suggest(job)})
+                     "suggest": skip_suggest(job), "how": how, "result": res})
     rows.sort(key=lambda r: r["at"], reverse=True)
-    _CLOSE.update(at=time.time(), rows=rows, stats=stats)
+    _CLOSE.update(at=time.time(), rows=rows, stats=stats, results=results)
     return _CLOSE
 
 
@@ -1420,9 +1473,9 @@ def load_pipeline(out):
         out["harnessLocks"] = []
     try:
         ci = close_info()
-        out["closePending"], out["closeStats"] = ci["rows"], ci["stats"]
+        out["closePending"], out["closeStats"], out["closeResults"] = ci["rows"], ci["stats"], ci["results"]
     except Exception:
-        out["closePending"], out["closeStats"] = [], {}
+        out["closePending"], out["closeStats"], out["closeResults"] = [], {}, {}
     try:
         out["ackStats"] = ack_stats()
     except Exception:
