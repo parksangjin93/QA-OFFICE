@@ -191,6 +191,7 @@ def load_status():
     out = {"ok": True, "now": now_iso(), "pcs": {}, "agents": {}}
     try:
         _sweep_kick()
+        _close_auto_kick()
     except Exception:
         pass
     for pc in ("company", "rack"):
@@ -1323,8 +1324,16 @@ def act_job_close(body):
     if how.startswith("자동 검증") and not job.get("verify1"):
         raise Refused("검증1 기록이 없는 일감입니다. 다른 사유를 골라 주세요.")
     cur = dict(job.get("closed") or {})
+    auto = dict(cur.get("auto") or {})
     if how:
         cur["how"] = how
+        auto.pop("how", None)
+    if res:
+        auto.pop("result", None)
+    if auto:
+        cur["auto"] = auto
+    else:
+        cur.pop("auto", None)
     if res:
         if (cur.get("how") or _close_how(job)) in CLOSE_NO_TEST and res != "판정 안 함":
             raise Refused("시험을 안 하고 끝낸 일감은 '판정 안 함'만 적을 수 있습니다. 마감 사유를 먼저 바꿔 주세요.")
@@ -1344,6 +1353,134 @@ def act_job_close(body):
     _CLOSE["at"] = 0
     audit("job-close", jid, "%s / %s" % (how or "-", res or "-"))
     return {"ok": True, "message": "적었습니다: " + " / ".join(x for x in (how, res) if x)}
+
+
+_CLOSE_AUTO = {"at": 0, "busy": False, "last": None}
+
+
+def _iso_dt(text):
+    import datetime as _dt
+    try:
+        d = _dt.datetime.fromisoformat(str(text))
+    except (ValueError, TypeError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=KST)
+
+
+def close_guess(job, siblings, comments, jira):
+    """끝난 일감의 마감 사유와 최종 결과를 기록에서 추정한다. 근거가 약하면 비워 둔다.
+
+    siblings: 같은 일감 번호의 다른 작업들. comments: 그 일감에 내가 단 Jira 댓글(읽지 못했으면 None). jira: {status, done}.
+    돌려주는 값: {"how": (값, 근거) 또는 None, "result": (값, 근거) 또는 None}
+    """
+    made = _iso_dt(job.get("createdAt"))
+    later = sorted([s for s in siblings if (str(s.get("createdAt") or ""), str(s.get("id"))) > (str(job.get("createdAt") or ""), str(job.get("id")))],
+                   key=lambda s: str(s.get("createdAt") or ""))
+    nxt = _iso_dt(later[0].get("createdAt")) if later else None
+    mine = None
+    if comments is not None and made:
+        mine = [c["created"] for c in comments if c.get("created") and c["created"] >= made and (nxt is None or c["created"] < nxt)]
+    v1 = (job.get("steps") or {}).get("verify1") == "완료"
+    direct = ((job.get("verify1") or {}).get("counts") or {}).get("직접 시험") or 0
+    said = "내 Jira 댓글(%s)" % min(mine).astimezone(KST).strftime("%m-%d") if mine else ""
+    how = None
+    if (job.get("steps") or {}).get("verify1") == "검증 제외":
+        how = None                                   # 검증 제외는 이미 '시험 안 함'으로 본다
+    elif v1 and mine:
+        how = ("자동 검증 + 직접 시험", "검증1 기록 있음(직접 시험 대상 %d건), %s 있음" % (direct, said)) if direct \
+            else ("자동 검증만", "검증1 기록 있음, 직접 시험 대상 0건")
+    elif v1:
+        how = ("자동 검증만", "검증1 기록 있음, 이 커밋 기간에 내 Jira 댓글 없음") if mine is not None else None
+    elif mine:
+        how = ("직접 시험만", "검증1 기록 없음, %s 있음" % said)
+    elif mine is not None and later:
+        how = ("다른 커밋으로 대체", "검증1 기록·내 댓글 없음, 같은 일감의 뒤 커밋 %s 있음" % str(later[0].get("sha") or "")[:8])
+    elif mine is not None and skip_suggest(job):
+        how = ("시험 안 함", skip_suggest(job))
+    cur_how = _close_how(job) or (how[0] if how else None)
+    result = None
+    if cur_how in CLOSE_NO_TEST:
+        result = None                                # '판정 안 함'으로 정해져 있다
+    elif cur_how and mine and not later and (jira or {}).get("done"):
+        result = ("합격", "%s 있음, Jira %s, 이 일감의 마지막 커밋" % (said, (jira or {}).get("status") or "완료"))
+    return {"how": how, "result": result}
+
+
+def close_auto(dry=False):
+    """마감 사유·최종 결과가 빈 보관 일감을 기록으로 채운다. 사람이 고른 값은 건드리지 않는다. Jira 는 읽기만 한다.
+    채운 값에는 closed.auto 에 근거를 남긴다. dry 면 쓰지 않고 무엇을 채울지만 돌려준다."""
+    import glob as _glob
+    jobs, by = [], {}
+    for box in ("queue", os.path.join("archive", "jobs")):
+        for path in _glob.glob(os.path.join(BASE, box, "*.json")):
+            try:
+                job = json.loads(read_text(path))
+            except Exception:
+                continue
+            jobs.append((box, path, job))
+            by.setdefault(str(job.get("issueKey") or ""), []).append(job)
+    todo = [(p, j) for b, p, j in jobs if b != "queue" and not (_close_how(j) and _close_result(j))]
+    keys = sorted(set(str(j.get("issueKey")) for _, j in todo if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", str(j.get("issueKey") or ""))))
+    try:
+        status = _query_issue_status(keys) if keys else {}
+    except Exception:
+        status = {}
+    comments, out = {}, []
+    for path, job in todo:
+        key = str(job.get("issueKey") or "")
+        if key in keys and key not in comments:
+            try:
+                comments[key] = jira_my_comments(key)
+            except Exception:
+                comments[key] = None
+        g = close_guess(job, [s for s in by.get(key, []) if s.get("id") != job.get("id")] if key else [], comments.get(key), status.get(key))
+        fill = {}
+        if g["how"] and not _close_how(job):
+            fill["how"] = g["how"]
+        if g["result"] and not _close_result(job):
+            fill["result"] = g["result"]
+        out.append({"id": job.get("id"), "issueKey": key, "sha": str(job.get("sha") or "")[:8],
+                    "how": fill.get("how"), "result": fill.get("result")})
+        if dry or not fill:
+            continue
+        job = json.loads(read_text(path))              # 그 사이 바뀐 내용을 덮지 않게 다시 읽는다
+        cur = dict(job.get("closed") or {})
+        auto = dict(cur.get("auto") or {})
+        for field, (val, why) in fill.items():
+            if cur.get(field):
+                continue
+            cur[field] = val
+            auto[field] = why
+        cur.update(auto=auto, at=now_iso())
+        cur.setdefault("note", "")
+        job["closed"] = cur
+        write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+        audit("job-close-auto", str(job.get("id")), " / ".join("%s=%s" % (f, v[0]) for f, v in fill.items()))
+    _CLOSE["at"] = 0
+    return out
+
+
+def act_job_close_auto(body):
+    rows = close_auto()
+    n = sum(1 for r in rows if r["how"] or r["result"])
+    return {"ok": True, "message": "빈 일감 %d건 중 %d건을 기록으로 채웠습니다. 나머지는 근거가 부족해 비워 뒀습니다." % (len(rows), n)}
+
+
+def _close_auto_kick():
+    """6시간에 한 번, 뒤에서 빈 마감 기록을 채운다."""
+    import threading
+    if _CLOSE_AUTO["busy"] or time.time() - _CLOSE_AUTO["at"] < 6 * 3600:
+        return
+    _CLOSE_AUTO["busy"] = True
+
+    def run():
+        try:
+            close_auto()
+        except Exception:
+            pass
+        finally:
+            _CLOSE_AUTO.update(at=time.time(), busy=False)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def close_info():
@@ -1366,12 +1503,14 @@ def close_info():
         how, res = _close_how(job), _close_result(job)
         stats[how or "사유 없음"] += 1
         results[res or "결과 없음"] += 1
-        if how and res:
+        auto = (job.get("closed") or {}).get("auto") or {}
+        if how and res and not auto:
             continue
         title = ((job.get("commits") or [{}])[0].get("title") or "")[:60]
         rows.append({"id": n[:-5], "issueKey": job.get("issueKey"), "sha": (job.get("sha") or "")[:8], "title": title,
                      "why": job.get("removedWhy"), "at": (job.get("removedAt") or "")[:10], "v1": bool(job.get("verify1")),
-                     "suggest": skip_suggest(job), "how": how, "result": res})
+                     "suggest": skip_suggest(job), "how": how, "result": res, "auto": auto,
+                     "filled": bool(how and res)})
     rows.sort(key=lambda r: r["at"], reverse=True)
     _CLOSE.update(at=time.time(), rows=rows, stats=stats, results=results)
     return _CLOSE
@@ -2504,6 +2643,7 @@ ACTIONS = {
     "/api/verify-ack": act_verify_ack,
     "/api/verify-skip": act_verify_skip,
     "/api/job-close": act_job_close,
+    "/api/job-close-auto": act_job_close_auto,
     "/api/job-remove": act_job_remove,
     "/api/build-request": act_build_request,
     "/api/regress-approve": act_regress_approve,

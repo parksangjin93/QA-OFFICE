@@ -584,10 +584,25 @@ h1,h2{margin:0}
     var rt = CLOSE_RESULT.filter(function (k) { return results[k]; }).map(function (k) { return k + ' ' + results[k]; }).join(' · ');
     r2.textContent = rt ? '| 최종 결과: ' + rt : ''; if ((results['불합격'] || 0) > 0) r2.style.color = '#b42318'; box.appendChild(r2);
     if (!rows.length) return;
+    var open = rows.filter(function (j) { return !j.filled; }).length, autoN = rows.filter(function (j) { return j.filled; }).length;
     var a = document.createElement('a'); a.href = '#'; a.style.cssText = 'margin-left:8px;color:#b54708;font-weight:600';
-    a.textContent = '마감 사유·최종 결과 안 고른 일감 ' + rows.length + '개 ' + (closeOpen ? '접기' : '펼치기');
+    a.textContent = (open ? '마감 사유·최종 결과 안 고른 일감 ' + open + '개' : '') + (open && autoN ? ' · ' : '') + (autoN ? '자동으로 채운 일감 ' + autoN + '개' : '') + ' ' + (closeOpen ? '접기' : '펼치기');
     a.onclick = function (ev) { ev.preventDefault(); closeOpen = !closeOpen; renderClosePending(rows, stats, results); }; box.appendChild(a);
     if (!closeOpen) return;
+    // 기록(검증1, 같은 일감의 다른 커밋, 내 Jira 댓글, Jira 상태)으로 빈 칸을 채운다. 사람이 고른 값은 안 건드린다.
+    if (open) {
+      var ab = document.createElement('button'); ab.type = 'button'; ab.textContent = '빈 칸을 기록으로 자동 채우기';
+      ab.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:1px 8px;font:inherit;font-size:12px;cursor:pointer';
+      ab.onclick = async function () {
+        ab.disabled = true; ab.textContent = '채우는 중…';
+        try {
+          var res = await fetch('/api/job-close-auto', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+          var d = await res.json(); alert(d.message || '채우지 못했습니다.');
+        } catch (e) { alert('서버에 닿지 않습니다.'); }
+        poll();
+      };
+      box.appendChild(ab);
+    }
     rows.forEach(function (j) {
       var line = document.createElement('div'); line.style.cssText = 'margin:3px 0 0 8px;font-size:12px';
       function mk(list, cur, hint, field) {
@@ -612,6 +627,24 @@ h1,h2{margin:0}
       tx.textContent = (j.issueKey || j.id) + ' ' + j.sha + ' · ' + (j.at || '') + ' ' + (j.why || '') + ' · ' + (j.v1 ? '검증1 있음' : '검증1 없음') + ' · ' + (j.title || '');
       line.appendChild(tx);
       if (j.suggest) { var s2 = document.createElement('span'); s2.textContent = ' — ' + j.suggest; s2.style.color = '#b54708'; line.appendChild(s2); }
+      var au = j.auto || {};
+      if (au.how || au.result) {
+        var s3 = document.createElement('div'); s3.style.cssText = 'margin-left:14px;color:#6b6558';
+        s3.textContent = '자동으로 채움 — ' + [au.how ? '사유: ' + au.how : '', au.result ? '결과: ' + au.result : ''].filter(Boolean).join(' / ');
+        if (j.filled) {
+          var ok = document.createElement('a'); ok.href = '#'; ok.textContent = ' 맞음'; ok.style.cssText = 'color:#1d4ed8;font-weight:600';
+          ok.onclick = async function (ev) {
+            ev.preventDefault();
+            try {
+              var res = await fetch('/api/job-close', { method: 'POST', body: JSON.stringify({ job: j.id, how: j.how, result: j.result }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+              var d = await res.json(); if (!d.ok) alert(d.message || '적지 못했습니다.');
+            } catch (e) { alert('서버에 닿지 않습니다.'); }
+            poll();
+          };
+          s3.appendChild(ok);
+        }
+        line.appendChild(s3);
+      }
       box.appendChild(line);
     });
   }
