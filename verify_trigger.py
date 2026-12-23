@@ -73,12 +73,24 @@ def write_json_atomic(path, data):
     os.replace(tmp, path)
 
 
-def update_request(job_path, **changes):
-    """작업 파일을 다시 읽어서 verifyRequest 만 고친다(그 사이 다른 쪽이 쓴 내용을 덮지 않게)."""
+# 요청 칸(2026-12-24). verifyRequest: 일감의 본 요청(검증1·검증2). verifyExtra: 둘째 장비의 검증1 요청.
+# 둘째 장비의 결과는 일감의 verify1 을 건드리지 않고 verify1Runs[<장비>] 와 work\<일감>\verify1.<장비>.json 에 따로 남는다.
+SLOT, EXTRA = "verifyRequest", "verifyExtra"
+
+
+def req_of(job, slot=SLOT):
+    req = dict(job.get(slot) or {})
+    if slot == EXTRA:
+        req["step"] = "verify1"
+    return req
+
+
+def update_request(job_path, _slot=SLOT, **changes):
+    """작업 파일을 다시 읽어서 요청 칸 하나만 고친다(그 사이 다른 쪽이 쓴 내용을 덮지 않게)."""
     job = load_json(job_path)
-    req = dict(job.get("verifyRequest") or {})
+    req = dict(job.get(_slot) or {})
     req.update(changes)
-    job["verifyRequest"] = req
+    job[_slot] = req
     write_json_atomic(job_path, job)
     return job
 
@@ -372,6 +384,42 @@ def sync_back(base, local, job_path, jid, step):
     return True
 
 
+def strip_for_extra(local, jid, device):
+    """둘째 장비용 로컬 복사본에서 본 장비의 검증 결과를 걷어 낸다. 걷어 내지 않으면 이미 끝난 일감으로 보인다."""
+    path = os.path.join(local, "queue", jid + ".json")
+    job = load_json(path)
+    steps = job.setdefault("steps", {})
+    steps["verify1"], steps["verify2"] = "대기", "대기"
+    for k in ("verify1", "verify2", "verify1Runs", EXTRA):
+        job.pop(k, None)
+    job[SLOT] = {"step": "verify1", "state": "시작함", "device": device}
+    write_json_atomic(path, job)
+    work = os.path.join(local, "work", jid)
+    for name in os.listdir(work):
+        if name.startswith(("verify1.", "verify2.")):
+            os.remove(os.path.join(work, name))
+
+
+def sync_back_extra(base, local, job_path, jid, device):
+    """둘째 장비의 결과를 원본으로 되돌린다. 파일은 verify1.<장비>.json/.md, 작업 파일에는 verify1Runs[<장비>]."""
+    try:
+        lj = load_json(os.path.join(local, "queue", jid + ".json"))
+    except (OSError, ValueError):
+        return False
+    if (lj.get("steps") or {}).get("verify1") != "완료" or not isinstance(lj.get("verify1"), dict):
+        return False
+    safe = "".join(c for c in device if c.isalnum() or c == "_")
+    for ext in ("json", "md"):
+        if not os.path.isfile(os.path.join(local, "work", jid, "verify1." + ext)):
+            return False
+    for ext in ("json", "md"):
+        copy_file(os.path.join(local, "work", jid, "verify1." + ext), os.path.join(base, "work", jid, "verify1.%s.%s" % (safe, ext)))
+    job = load_json(job_path)
+    job.setdefault("verify1Runs", {})[device] = dict(lj["verify1"], device=device)
+    write_json_atomic(job_path, job)
+    return True
+
+
 PIN_FILES = ("verify_report.py", "verify1_prompt.md", "verify2_prompt.md",
              "bench_fw_method.md", "bench_harness_method.md", "rack_capabilities.md")
 
@@ -398,9 +446,10 @@ def pending(base):
             job = load_json(path)
         except (OSError, ValueError):
             continue
-        req = job.get("verifyRequest") or {}
-        if req.get("state") == "요청됨" and req.get("step") in LABEL:
-            rows.append((str(req.get("at") or ""), path, job))
+        for slot in (SLOT, EXTRA):
+            req = req_of(job, slot)
+            if req.get("state") == "요청됨" and req.get("step") in LABEL:
+                rows.append((str(req.get("at") or ""), path, job, slot))
     rows.sort(key=lambda r: r[0])
     return rows
 
@@ -448,16 +497,16 @@ def main():
     my_devs = set(conf.get("groups") or {})
     my_steps = set(conf.get("steps") or LABEL)       # 이 PC 가 집는 단계. 랙은 ["verify1"] 만 둔다(검증2 는 회사 PC).
 
-    def _mine(job):
-        req = job["verifyRequest"]
+    def _mine(job, slot):
+        req = req_of(job, slot)
         dev = str(req.get("device") or "")
         if req.get("step") not in my_steps:
             return False
         return req.get("step") != "verify1" or not dev or not my_devs or dev in my_devs
-    others = [r for r in rows if not _mine(r[2])]
-    rows = [r for r in rows if _mine(r[2])]
-    for _, _p, j in others:
-        print("이 PC 가 집지 않는 요청: %s (%s, %s)" % (j.get("id"), j["verifyRequest"].get("step"), j["verifyRequest"].get("device")))
+    others = [r for r in rows if not _mine(r[2], r[3])]
+    rows = [r for r in rows if _mine(r[2], r[3])]
+    for _, _p, j, sl in others:
+        print("이 PC 가 집지 않는 요청: %s (%s, %s)" % (j.get("id"), req_of(j, sl).get("step"), req_of(j, sl).get("device")))
     # 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15). 검증2 끼리는 한 번에 하나다.
     # 검증1 은 릴레이 묶음마다 잠금을 따로 둔다(2026-12-18). 묶음이 다른 장비끼리는 maxParallel 개까지 같이 돈다.
     locks = {"verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
@@ -470,8 +519,9 @@ def main():
             c = str((conf.get("cwd") or {}).get(st) or "")
             print("%s 작업 폴더: %s" % (LABEL[st], c if os.path.isdir(c) else "없음 또는 미지정 (%s) — 이 단계는 시작하지 못한다" % c))
         print("대기 중인 요청 %d건" % len(rows))
-        for at, path, job in rows:
-            print("  %s  %s  %s" % (at, LABEL[job["verifyRequest"]["step"]], job.get("id")))
+        for at, path, job, sl in rows:
+            print("  %s  %s  %s%s" % (at, LABEL[req_of(job, sl)["step"]], job.get("id"),
+                                    "  (둘째 장비 %s)" % req_of(job, sl).get("device") if sl == EXTRA else ""))
         act = v1_active(base, t_v1)
         print("실행 중인 검증1 (%d / 동시 %d 까지): %s" % (len(act), max_v1, "없음" if not act else ""))
         for g, cur in act:
@@ -531,62 +581,62 @@ def main():
     def mine_v1(act):
         """잠금 가운데 이 PC 가 돌리는 검증1. 하네스가 잡은 것과 다른 PC 의 검증1 은 동시 실행 수에 넣지 않는다."""
         return [c for _, c in act if c.get("step") not in ("harness", "?") and c.get("host") in (None, me)]
-    for _, job_path, job in rows:
-        step = job["verifyRequest"]["step"]
+    for _, job_path, job, slot in rows:
+        step = req_of(job, slot)["step"]
         if step == "verify2":
             held = lock_held(locks[step], int(conf["timeoutMin"].get(step, 360)))
             if held:
-                update_request(job_path, waiting="다른 %s 이 도는 중: %s (%s 확인)" % (LABEL[step], held.get("job"), stamp))
+                update_request(job_path, slot, waiting="다른 %s 이 도는 중: %s (%s 확인)" % (LABEL[step], held.get("job"), stamp))
                 print("다른 %s 이 도는 중: %s" % (LABEL[step], job.get("id")))
                 continue
             lock = locks[step]
         else:
-            dev = str(job["verifyRequest"].get("device") or "")
+            dev = str(req_of(job, slot).get("device") or "")
             grp = group_of(conf, dev)
             same = [cur for g, cur in active if g in ("*", grp)]
             if same and same[0].get("step") == "harness":
-                update_request(job_path, waiting="하네스 도는 중 (%s 시작, %s 확인). 하네스 회차가 끝나면 시작합니다."
+                update_request(job_path, slot, waiting="하네스 도는 중 (%s 시작, %s 확인). 하네스 회차가 끝나면 시작합니다."
                                % (str(same[0].get("startedAt") or same[0].get("at") or "?")[11:16], stamp))
                 print("하네스가 잠금을 잡고 있음(%s): %s" % (grp, job.get("id")))
                 continue
             if same and same[0].get("unreadable"):
-                update_request(job_path, waiting="잠금 파일을 읽지 못해 잠긴 것으로 봄. 다음 주기에 다시 확인 (%s 확인)" % stamp)
+                update_request(job_path, slot, waiting="잠금 파일을 읽지 못해 잠긴 것으로 봄. 다음 주기에 다시 확인 (%s 확인)" % stamp)
                 print("잠금 파일을 읽지 못함(%s): %s" % (grp, job.get("id")))
                 continue
             if same:
-                update_request(job_path, waiting="릴레이를 같이 쓰는 장비로 다른 검증1 이 도는 중: %s (%s 확인)" % (same[0].get("job"), stamp))
+                update_request(job_path, slot, waiting="릴레이를 같이 쓰는 장비로 다른 검증1 이 도는 중: %s (%s 확인)" % (same[0].get("job"), stamp))
                 print("같은 묶음(%s)의 검증1 이 도는 중: %s" % (grp, job.get("id")))
                 continue
             if len(mine_v1(active)) >= max_v1:
-                update_request(job_path, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(mine_v1(active)), max_v1, stamp))
+                update_request(job_path, slot, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(mine_v1(active)), max_v1, stamp))
                 print("검증1 동시 실행 한도: " + str(job.get("id")))
                 continue
             if hits is None:
                 hits = busy_lines(conf.get("busyProcesses"))
             mine = busy_for(conf, hits, dev, bool(mine_v1(active)))
             if mine:
-                update_request(job_path, waiting="이 장비(또는 같은 묶음)로 하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
+                update_request(job_path, slot, waiting="이 장비(또는 같은 묶음)로 하네스가 도는 중이라 기다림 (%s 확인)" % stamp)
                 print("하네스가 도는 중: " + mine[0])
                 continue
             lock = v1_lock_path(base, grp)
-        picked = (job_path, job, step)
+        picked = (job_path, job, step, slot)
         break
     if not picked:
         return 0
-    job_path, job, step = picked
+    job_path, job, step, slot = picked
     changed = pin_mismatch(base, conf)
     if changed:
-        update_request(job_path, state="멈춤", endedAt=now_iso(),
+        update_request(job_path, slot, state="멈춤", endedAt=now_iso(),
                        why="검토함 tools 의 파일이 랙 PC 에 확인해 둔 것과 다름: %s. 내용을 확인하고 랙 PC 설정의 pin 을 갱신해야 한다." % ", ".join(changed))
         print("pin 과 다른 파일: " + ", ".join(changed))
         return 1
     by = str((conf.get("by") or {}).get(step) or ("rack-A" if step == "verify1" else "rack-B"))
     cwd = str((conf.get("cwd") or {}).get(step) or "")
     if not os.path.isdir(cwd):
-        update_request(job_path, state="멈춤", why="랙 PC 설정에 %s 작업 폴더(cwd)가 없음: %s" % (LABEL[step], cwd), endedAt=now_iso())
+        update_request(job_path, slot, state="멈춤", why="랙 PC 설정에 %s 작업 폴더(cwd)가 없음: %s" % (LABEL[step], cwd), endedAt=now_iso())
         return 1
 
-    device = str((job.get("verifyRequest") or {}).get("device") or "")
+    device = str(req_of(job, slot).get("device") or "")
     if not take_lock(lock, {"job": job["id"], "step": step, "device": device, "host": socket.gethostname(), "pid": os.getpid(),
                             "at": now_iso()}, int(conf["timeoutMin"].get(step, 360))):
         print("다른 실행이 방금 잠금을 잡음: " + os.path.basename(lock))
@@ -606,7 +656,7 @@ def main():
             os.remove(lock)
         except OSError:
             pass
-        update_request(job_path, waiting="같은 전원공급기를 쓰는 %s 의 TC 가 전압을 바꿔 둔 중이라 기다림 (%s 확인)"
+        update_request(job_path, slot, waiting="같은 전원공급기를 쓰는 %s 의 TC 가 전압을 바꿔 둔 중이라 기다림 (%s 확인)"
                        % (held.get("dut"), datetime.now(KST).strftime("%H:%M")))
         print("PSU 전압이 바뀌어 있어 기다림: " + job["id"])
         return 0
@@ -618,13 +668,15 @@ def main():
                 os.remove(lock)
             except OSError:
                 pass
-            update_request(job_path, state="멈춤", endedAt=now_iso(), waiting="",
+            update_request(job_path, slot, state="멈춤", endedAt=now_iso(), waiting="",
                            why="사전 점검에서 멈춤(검증은 시작하지 않음): %s. 장비 상태를 정리한 뒤 다시 눌러 주세요." % bad)
             print("사전 점검에서 멈춤: %s — %s" % (job["id"], bad))
             return 1
     try:
         folder = "qa_base_" + "".join(c for c in device if c.isalnum() or c == "_") if step == "verify1" and device else "qa_base"
         local = make_local(base, cwd, job, step, folder, device=device, before=bool(conf.get("beforeRun")))
+        if slot == EXTRA:
+            strip_for_extra(local, job["id"], device)
         # Claude 가 실제로 읽고 실행하는 것은 로컬 복사본이다. 복사한 뒤의 파일로 한 번 더 확인한다.
         changed = pin_mismatch(local, conf)
         if changed:
@@ -634,7 +686,7 @@ def main():
             os.remove(lock)
         except OSError:
             pass
-        update_request(job_path, state="멈춤", why="로컬로 복사하지 못함: %s: %s" % (type(e).__name__, str(e)[:200]), endedAt=now_iso())
+        update_request(job_path, slot, state="멈춤", why="로컬로 복사하지 못함: %s: %s" % (type(e).__name__, str(e)[:200]), endedAt=now_iso())
         return 1
     try:   # 지시문도 확인을 마친 로컬 복사본에서 읽는다
         with open(os.path.join(local, "tools", step + "_prompt.md"), encoding="utf-8-sig") as f:
@@ -644,7 +696,7 @@ def main():
             os.remove(lock)
         except OSError:
             pass
-        update_request(job_path, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
+        update_request(job_path, slot, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
         return 1
     prompt += "\n\n===== 이번 실행 =====\n대상 작업: %s\n실행자 이름(by): %s\n검토함 폴더: %s\n" % (job["id"], by, local)
     if device:
@@ -655,13 +707,14 @@ def main():
         prompt += ("릴레이를 같이 쓰는 장비: %s\n"
                    "동시에 다른 장비의 검증1 이 돌 수 있다. 다른 장비용으로 도는 하네스·FW 도구 프로세스, 그 로그 폴더와 spec 파일, "
                    "다른 qa_base_* 폴더는 건드리지 않는다. 프로세스는 이번 실행에서 직접 띄운 것만 끝낸다.\n" % (", ".join(mates) or "없음"))
-    started = update_request(job_path, state="시작함", startedAt=now_iso(), host=socket.gethostname(), waiting="")
-    started.setdefault("steps", {})[step] = "진행 중"
-    started[step] = {"by": by, "startedAt": now_iso()}
-    write_json_atomic(job_path, started)
+    started = update_request(job_path, slot, state="시작함", startedAt=now_iso(), host=socket.gethostname(), waiting="")
+    if slot == SLOT:   # 둘째 장비는 일감의 단계 값을 건드리지 않는다
+        started.setdefault("steps", {})[step] = "진행 중"
+        started[step] = {"by": by, "startedAt": now_iso()}
+        write_json_atomic(job_path, started)
     log_dir = os.path.join(base, "log", "verify_trigger")
     os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, "%s_%s_%s.log" % (job["id"], step, time.strftime("%Y%m%d-%H%M%S")))
+    log_path = os.path.join(log_dir, "%s_%s%s_%s.log" % (job["id"], step, "_" + device if slot == EXTRA else "", time.strftime("%Y%m%d-%H%M%S")))
     tail, code = "", None
     try:
         extra = conf.get("claudeArgs") or []
@@ -689,11 +742,18 @@ def main():
         pass
     tail = " ".join(out.strip().split())[-380:]
     try:
-        synced = sync_back(base, local, job_path, job["id"], step)
+        synced = (sync_back_extra(base, local, job_path, job["id"], device) if slot == EXTRA
+                  else sync_back(base, local, job_path, job["id"], step))
     except Exception as e:
         synced = False
         tail = "결과를 검토함으로 되돌리지 못함 (%s). 로컬 복사본: %s" % (type(e).__name__, local)
 
+    if slot == EXTRA:
+        st = "끝남" if synced else "멈춤"
+        update_request(job_path, slot, endedAt=now_iso(), exitCode=code, log=log_path, state=st,
+                       why="" if synced else (tail or "출력 없이 끝남"))
+        print("검증1(둘째 장비 %s) %s -> %s" % (device, job["id"], st))
+        return 0 if synced else 1
     job = load_json(job_path)
     steps = job.setdefault("steps", {})
     req = dict(job.get("verifyRequest") or {})

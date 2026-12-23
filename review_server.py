@@ -314,6 +314,11 @@ def device_pick(job, devices):
     if len(named) == 1:
         return {"device": named[0], "others": [], "why": "바뀐 파일이나 커밋 제목이 이 제품만 가리킴 (%s)" % hit[named[0]]}
     if not named or len(named) == len(devices):
+        # 공통 변경: pair 가 있으면 대표 제품과 기능이 다른 제품 두 대로 검증한다(2026-12-24).
+        also = [d for d in (rule.get("pair") or []) if d in devices and d != default][:1]
+        if also:
+            return {"device": default, "others": [], "also": also[0],
+                    "why": "제품 공통 변경. %s 와, 기능이 다른 %s 두 대로 검증" % (default, also[0])}
         return {"device": default, "others": [], "why": "제품 공통 변경. 대표 제품으로 검증"}
     pick = default if default in named else named[0]
     others = [d for d in named if d != pick]
@@ -587,6 +592,8 @@ def act_verify_request(body):
     path = os.path.join(BASE, "queue", jid + ".json")
     job = json.loads(read_text(path))
     req = job.get("verifyRequest") or {}
+    if body.get("extra"):
+        return _verify_extra(path, job, body)
     if body.get("cancel"):
         if req.get("state") != "요청됨":
             raise Refused("취소할 수 있는 요청이 없습니다. 랙에서 이미 시작했으면 여기서 멈출 수 없습니다.")
@@ -622,14 +629,79 @@ def act_verify_request(body):
         raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (device, _device_blocked(device)))
     if step == "verify2" and _verify2_empty(job):
         raise Refused(V2_NONE_MSG)
+    also = str(body.get("also") or "") if step == "verify1" else ""
+    if also:
+        _extra_check(job, devices, also, device)
     job["verifyRequest"] = {"step": step, "state": "요청됨", "at": now_iso(), "device": device}
+    if also:
+        job["verifyExtra"] = {"state": "요청됨", "at": now_iso(), "device": also}
     pk = device_pick(job, devices) if step == "verify1" else None
     if pk:
         # 추천과 다르게 골랐는지 남긴다(규칙이 맞는지 나중에 보려고).
         job["verifyRequest"]["pick"] = {"suggest": pk["device"], "followed": pk["device"] == device, "why": pk["why"]}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다.%s" % (
-        REQ_LABEL[step], device or "장비 지정 없음", alt_note)}
+        REQ_LABEL[step], (device + (" + " + also if also else "")) or "장비 지정 없음", alt_note)}
+
+
+def _extra_busy(job):
+    """둘째 장비의 검증1 이 요청됐거나 도는 중인가."""
+    return (job.get("verifyExtra") or {}).get("state") in ("요청됨", "시작함")
+
+
+def _extra_check(job, devices, also, primary):
+    if also not in devices or also == primary:
+        raise Refused("둘째 장비가 올바르지 않습니다: %s" % also)
+    if _extra_busy(job):
+        raise Refused("둘째 장비(%s)의 검증1 이 이미 요청됐거나 도는 중입니다." % (job.get("verifyExtra") or {}).get("device"))
+    if _device_blocked(also):
+        raise Refused("%s 로는 지금 시작할 수 없습니다: %s" % (also, _device_blocked(also)))
+
+
+def _verify_extra(path, job, body):
+    """둘째 장비의 검증1 만 따로 요청하거나(멈췄을 때 다시) 요청을 취소한다. 일감의 검증1 단계 값은 건드리지 않는다."""
+    ex = job.get("verifyExtra") or {}
+    if body.get("cancel"):
+        if ex.get("state") != "요청됨":
+            raise Refused("취소할 수 있는 둘째 장비 요청이 없습니다. 이미 시작했으면 여기서 멈출 수 없습니다.")
+        job["verifyExtra"] = dict(ex, state="취소됨", endedAt=now_iso())
+        write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+        return {"ok": True, "message": "둘째 장비 요청을 취소했습니다."}
+    device = str(body.get("device") or "")
+    steps = job.get("steps") or {}
+    if steps.get("tc") != "완료" or steps.get("verify1") == "검증 제외":
+        raise Refused("검증1 을 할 수 있는 일감이 아닙니다.")
+    if _verify1_scope(str(job.get("id"))) == 0:
+        raise Refused("검증1 대상 TC 가 0건입니다.")
+    if _firmware_ready(job) is False:
+        raise Refused(FW_WAIT_MSG % str(job.get("fwSha") or job.get("sha") or "")[:6])
+    primary = str((job.get("verify1") or {}).get("device") or (job.get("verifyRequest") or {}).get("device") or "")
+    if (job.get("verifyRequest") or {}).get("step") == "verify1" and (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함") \
+            and (job.get("verifyRequest") or {}).get("device") == device:
+        raise Refused("%s 는 지금 이 일감의 검증1 을 돌리는 장비입니다." % device)
+    _extra_check(job, _verify_devices(job), device, primary if (job.get("verify1") or {}).get("device") == device else "")
+    job["verifyExtra"] = {"state": "요청됨", "at": now_iso(), "device": device}
+    write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    return {"ok": True, "message": "둘째 장비(%s)의 검증1 시작을 요청했습니다." % device}
+
+
+def device_diff(jid, runs):
+    """본 장비와 둘째 장비의 검증1 결과에서 판정이 다른 TC. [{device, no, a, b}] (a: 본 장비, b: 둘째 장비)."""
+    out, work = [], os.path.join(BASE, "work", jid)
+    try:
+        base = dict((str(c.get("no")), str(c.get("outcome") or "")) for c in json.loads(read_text(os.path.join(work, "verify1.json"))).get("cases") or [])
+    except Exception:
+        return out
+    for dv in sorted(runs or {}):
+        safe = "".join(c for c in dv if c.isalnum() or c == "_")
+        try:
+            other = dict((str(c.get("no")), str(c.get("outcome") or "")) for c in json.loads(read_text(os.path.join(work, "verify1.%s.json" % safe))).get("cases") or [])
+        except Exception:
+            continue
+        for no in sorted(set(base) | set(other)):
+            if base.get(no) != other.get(no):
+                out.append({"device": dv, "no": no, "a": base.get(no) or "없음", "b": other.get(no) or "없음"})
+    return out
 
 
 # ---- 회귀 후보 승인: 고른 후보를 C:\\qa-bench\\regress\\store 에 적고 회귀 시트를 다시 만든다.
@@ -962,7 +1034,7 @@ def act_job_remove(body):
         raise ValueError("작업 id 형식이 아닙니다")
     src = os.path.join(BASE, "queue", jid + ".json")
     job = json.loads(read_text(src))
-    if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함"):
+    if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함") or _extra_busy(job):
         raise Refused("검증이 요청됐거나 도는 중이라 지울 수 없습니다. 요청을 취소하거나 끝난 뒤에 지우세요.")
     if (job.get("steps") or {}).get("review") == "진행 중":
         raise Refused("리뷰가 도는 중이라 지울 수 없습니다.")
@@ -1121,7 +1193,7 @@ def act_verify_skip(body):
             raise Refused("검증 제외 사유를 적어 주세요.")
         if steps.get("tc") != "완료" or steps.get("verify1") != "대기":
             raise Refused("검증1 이 대기인 일감만 제외할 수 있습니다.")
-        if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함"):
+        if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함") or _extra_busy(job):
             raise Refused("검증이 요청됐거나 도는 중입니다.")
         steps["verify1"] = steps["verify2"] = "검증 제외"
         job["state"] = "검증 제외"
@@ -1302,6 +1374,22 @@ def _job_row_request(row, job):
         row["request"] = {"step": req.get("step"), "state": req.get("state"), "at": req.get("at"),
                           "device": req.get("device"),
                           "why": str(req.get("why") or req.get("waiting") or "")[:400]}
+    ex = job.get("verifyExtra") or {}
+    if ex.get("device") and ex.get("state") in ("요청됨", "시작함", "멈춤", "끝남"):
+        row["extra"] = {"device": ex.get("device"), "state": ex.get("state"), "at": ex.get("at"),
+                        "why": str(ex.get("why") or ex.get("waiting") or "")[:400]}
+    runs = job.get("verify1Runs") or {}
+    if runs:
+        row["extraRuns"] = dict((d, {"counts": (v or {}).get("counts"), "fw": (v or {}).get("fw"), "at": (v or {}).get("at")}) for d, v in runs.items())
+        if (job.get("steps") or {}).get("verify1") == "완료":
+            row["deviceDiff"] = device_diff(str(job.get("id")), runs)
+    if (job.get("steps") or {}).get("verify1") in ("완료", "진행 중") and not _extra_busy(job):
+        # 본 장비만 돌린 공통 변경 일감: 둘째 장비를 나중에 따로 돌릴 수 있게 알려 준다.
+        pk2 = device_pick(job, _verify_devices(job)) or {}
+        prim = str((job.get("verify1") or {}).get("device") or (job.get("verifyRequest") or {}).get("device") or "")
+        cand = [d for d in (pk2.get("device"), pk2.get("also")) if d and d != prim and d not in runs] if pk2.get("also") else []
+        if cand and prim and not _device_blocked(cand[0]):
+            row["extraSuggest"] = cand[0]
     can = _can_start(job)
     if can == "verify1" and _verify1_scope(str(job.get("id"))) == 0:
         can = None
@@ -1439,6 +1527,7 @@ def load_pipeline(out):
                  or ((r.get("verify1") or {}).get("counts") or {}).get("확인 필요"))
         bad = ((v1bad and (r.get("steps") or {}).get("verify2") != "완료") or r.get("now") == "확인 필요"
                or (r.get("request") or {}).get("state") in ("요청됨", "시작함", "멈춤")
+               or (r.get("extra") or {}).get("state") in ("요청됨", "시작함")
                or r.get("needAck") or r.get("_keep"))
         r["done"] = str(r.get("now") or "").startswith("끝남") or (bool(js.get("done")) and not bad)
         # Jira 에서 완료된 일감은 현황판에서 자동으로 지운다(archive\\jobs 로 옮김). 실패·반박·확인 필요가 남았거나

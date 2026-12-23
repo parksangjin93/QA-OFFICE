@@ -381,23 +381,39 @@ h1,h2{margin:0}
     return chip;
   }
   var showDone = false, lastJobs = [];
-  function reqBtn(j, step, cancel, device) {
+  // 둘째 장비의 검증1: 다시 시작하거나 요청을 취소한다. 일감의 검증1 단계는 건드리지 않는다.
+  function extraBtn(j, device, cancel) {
+    var b = document.createElement('button'); b.type = 'button';
+    b.textContent = cancel ? '둘째 장비 요청 취소' : '둘째 장비 검증1 시작 (' + device + ')';
+    b.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
+    b.onclick = async function () {
+      if (!cancel && !confirm((j.issueKey || j.id) + ' 검증1 을 둘째 장비 ' + device + ' 로도 돌립니다.\n\n' + device + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험합니다. 끝나도 되돌리지 않습니다. 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?')) return;
+      b.disabled = true;
+      try {
+        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: 'verify1', extra: true, device: device, cancel: !!cancel }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+        var d = await res.json(); if (!d.ok) alert(d.message || '요청하지 못했습니다.');
+      } catch (e) { alert('서버에 닿지 않습니다.'); }
+      poll();
+    };
+    return b;
+  }
+  function reqBtn(j, step, cancel, device, also) {
     var name = step === 'verify1' ? '검증1' : '검증2';
     var b = document.createElement('button'); b.type = 'button';
     var alt = step === 'verify1' && j.fwAlt ? j.fwAlt.sha6 : '';
-    b.textContent = cancel ? '요청 취소' : name + ' 시작' + (device ? ' (' + device + (alt ? ', 뒤 빌드 ' + alt : '') + ')' : '');
+    b.textContent = cancel ? '요청 취소' : name + ' 시작' + (device ? ' (' + device + (also ? ' + ' + also : '') + (alt ? ', 뒤 빌드 ' + alt : '') + ')' : '');
     b.style.cssText = 'margin-left:8px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
     b.onclick = async function () {
       if (!cancel) {
         var msg = step === 'verify1'
-          ? (j.issueKey || j.id) + ' 검증1 을 회사 PC 의 ' + device + ' 로 시작합니다.\n\n' + device + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험합니다. 끝나도 원래 버전으로 되돌리지 않고 커밋 빌드로 둡니다(이어서 직접 시험). 그동안 이 장비로 직접 시험할 수 없고, 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
+          ? (j.issueKey || j.id) + ' 검증1 을 회사 PC 의 ' + device + (also ? ' 와 ' + also + ' 두 대' : '') + ' 로 시작합니다.' + (also ? ' 두 대가 같은 TC 를 각자 돌리고, 결과가 다른 TC 를 현황판에 표시합니다.' : '') + '\n\n' + device + (also ? ', ' + also : '') + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험합니다. 끝나도 원래 버전으로 되돌리지 않고 커밋 빌드로 둡니다(이어서 직접 시험). 그동안 이 장비로 직접 시험할 수 없고, 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
           : (j.issueKey || j.id) + ' 검증2 를 시작합니다. 검증1 로그를 읽기만 하고 장비는 건드리지 않습니다. 시작할까요?';
         if (alt) msg = '이 커밋(' + (j.sha || '') + ')으로 만든 빌드가 없습니다. 같은 브랜치의 뒤 빌드 ' + alt + ' 로 검증합니다. 그 빌드는 이 커밋을 포함하지만 뒤에 들어온 다른 커밋도 같이 들어 있습니다.\n\n' + msg;
         if (!confirm(msg)) return;
       }
       b.disabled = true;
       try {
-        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: step, cancel: cancel, device: device || '' }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+        var res = await fetch('/api/verify-request', { method: 'POST', body: JSON.stringify({ job: j.id, step: step, cancel: cancel, device: device || '', also: also || '' }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
         var d = await res.json();
         if (!d.ok) alert(d.message || '요청하지 못했습니다.');
       } catch (e) { alert('서버에 닿지 않습니다.'); }
@@ -780,12 +796,15 @@ h1,h2{margin:0}
       // 추천 장비 버튼을 맨 앞에 둔다.
       var dvs = (j.devices || []).slice();
       if (pk) dvs.sort(function (x, y) { return (y === pk.device) - (x === pk.device); });
+      // 공통 변경이면 두 대로 돌리는 버튼을 맨 앞에 둔다. 둘 다 지금 되는 장비일 때만.
+      var both = pk && pk.also && !(j.deviceBlocked || {})[pk.device] && !(j.deviceBlocked || {})[pk.also];
+      if (both) { var bb2 = reqBtn(j, 'verify1', false, pk.device, pk.also); bb2.style.background = '#1d4ed8'; bb2.style.color = '#fff'; now.appendChild(bb2); }
       if (j.canStart === 'verify1') dvs.forEach(function (dv) {
         var why = (j.deviceBlocked || {})[dv];
         if (!why && (j.deviceHarness || {})[dv]) { var hn = document.createElement('div'); hn.textContent = dv + ': 하네스 도는 중 (' + j.deviceHarness[dv] + ' 시작). 누르면 회차가 끝난 뒤 시작합니다.'; hn.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#6b6558;font-size:12px'; now.appendChild(hn); }
         if (!why) {
           var rb = reqBtn(j, 'verify1', false, dv);
-          if (pk && pk.device === dv) { rb.style.background = '#1d4ed8'; rb.style.color = '#fff'; }
+          if (pk && pk.device === dv && !both) { rb.style.background = '#1d4ed8'; rb.style.color = '#fff'; }
           now.appendChild(rb); return;
         }
         var bl = document.createElement('div'); bl.textContent = dv + ' 연결 안 됨: ' + why;
@@ -793,6 +812,25 @@ h1,h2{margin:0}
       });
       else if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));
       if (rq && rq.state === '요청됨') now.appendChild(reqBtn(j, rq.step, true));
+      // 둘째 장비의 검증1 상태와 두 장비의 결과 차이.
+      var ex = j.extra;
+      if (ex) {
+        var el = document.createElement('div');
+        var run = (j.extraRuns || {})[ex.device];
+        var cnt = run && run.counts ? ' ' + Object.keys(run.counts).filter(function (k) { return run.counts[k]; }).map(function (k) { return k + ' ' + run.counts[k]; }).join(' · ') : '';
+        el.textContent = '둘째 장비 ' + ex.device + ': ' + (ex.state === '시작함' ? '검증1 도는 중' : ex.state === '끝남' ? '검증1 끝남' + cnt : '검증1 ' + ex.state) + (ex.why ? ' — ' + ex.why : '');
+        el.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;font-size:12px;color:' + (ex.state === '멈춤' ? '#b42318' : '#6b6558'); now.appendChild(el);
+        if (ex.state === '요청됨') now.appendChild(extraBtn(j, ex.device, true));
+        if (ex.state === '멈춤') now.appendChild(extraBtn(j, ex.device, false));
+      } else if (j.extraSuggest) now.appendChild(extraBtn(j, j.extraSuggest, false));
+      if (j.deviceDiff) {
+        var dd = document.createElement('div');
+        dd.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;font-size:12px;color:' + (j.deviceDiff.length ? '#b42318' : '#067647');
+        dd.textContent = j.deviceDiff.length
+          ? '장비마다 결과가 다른 TC ' + j.deviceDiff.length + '건: ' + j.deviceDiff.slice(0, 6).map(function (x) { return x.no + ' (' + x.a + ' / ' + x.device + ' ' + x.b + ')'; }).join(', ') + (j.deviceDiff.length > 6 ? ' 외' : '')
+          : '두 장비의 검증1 결과가 같음';
+        now.appendChild(dd);
+      }
       if (j.canBuild) {
         var bb = document.createElement('button'); bb.type = 'button'; bb.textContent = '빌드 시작 (' + j.canBuild + ')';
         bb.style.cssText = 'display:block;margin-top:4px;border:1px solid #1d4ed8;color:#1d4ed8;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
