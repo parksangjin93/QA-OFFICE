@@ -114,6 +114,7 @@ h1,h2{margin:0}
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
     <div id="regPending" style="margin:6px 0 0;font-size:13px"></div>
     <div id="ackStats" style="margin:4px 0 0;font-size:13px"></div>
+    <div id="closePending" style="margin:4px 0 0;font-size:13px"></div>
     <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
@@ -346,6 +347,7 @@ h1,h2{margin:0}
     renderJobs(data.jobs || []);
     renderRegPending((data.jobs || []).concat(data.regressArchived || []));
     renderAckStats(data.ackStats);
+    renderClosePending(data.closePending || [], data.closeStats || {});
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -545,6 +547,43 @@ h1,h2{margin:0}
     box.appendChild(sel); box.appendChild(note); box.appendChild(ab);
     return box;
   }
+  // 보관된 일감을 어떻게 끝냈는지. 안 고른 것만 접힌 목록으로 보여 주고, 고르면 집계에 들어간다.
+  var CLOSE_HOW = ['자동 검증 + 직접 시험', '자동 검증만', '직접 시험만', '시험 안 함', '다른 커밋으로 대체'];
+  var closeOpen = false;
+  function renderClosePending(rows, stats) {
+    var box = $('closePending');
+    var ae = document.activeElement; if (ae && box.contains(ae) && ae.tagName === 'SELECT') return;
+    box.textContent = '';
+    var done = CLOSE_HOW.reduce(function (a, k) { return a + (stats[k] || 0); }, 0);
+    if (!rows.length && !done) return;
+    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '끝난 일감 ' + (done + rows.length) + '개'; box.appendChild(t);
+    var r = document.createElement('span'); r.style.marginLeft = '8px';
+    r.textContent = CLOSE_HOW.filter(function (k) { return stats[k]; }).map(function (k) { return k + ' ' + stats[k]; }).join(' · '); box.appendChild(r);
+    if (!rows.length) return;
+    var a = document.createElement('a'); a.href = '#'; a.style.cssText = 'margin-left:8px;color:#b54708;font-weight:600';
+    a.textContent = '마감 사유 안 고른 일감 ' + rows.length + '개 ' + (closeOpen ? '접기' : '펼치기');
+    a.onclick = function (ev) { ev.preventDefault(); closeOpen = !closeOpen; renderClosePending(rows, stats); }; box.appendChild(a);
+    if (!closeOpen) return;
+    rows.forEach(function (j) {
+      var line = document.createElement('div'); line.style.cssText = 'margin:3px 0 0 8px;font-size:12px';
+      var sel = document.createElement('select'); sel.style.cssText = 'font:inherit;margin-right:6px';
+      [''].concat(CLOSE_HOW).forEach(function (v) { if (!j.v1 && v.indexOf('자동 검증') === 0) return; var o = document.createElement('option'); o.value = v; o.textContent = v || '사유 고르기'; sel.appendChild(o); });
+      sel.onchange = async function () {
+        if (!sel.value) return;
+        try {
+          var res = await fetch('/api/job-close', { method: 'POST', body: JSON.stringify({ job: j.id, how: sel.value }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+          var d = await res.json(); if (!d.ok) alert(d.message || '적지 못했습니다.');
+        } catch (e) { alert('서버에 닿지 않습니다.'); }
+        sel.blur(); poll();
+      };
+      line.appendChild(sel);
+      var tx = document.createElement('span');
+      tx.textContent = (j.issueKey || j.id) + ' ' + j.sha + ' · ' + (j.at || '') + ' ' + (j.why || '') + ' · ' + (j.v1 ? '검증1 있음' : '검증1 없음') + ' · ' + (j.title || '');
+      line.appendChild(tx);
+      if (j.suggest) { var s2 = document.createElement('span'); s2.textContent = ' — ' + j.suggest; s2.style.color = '#b54708'; line.appendChild(s2); }
+      box.appendChild(line);
+    });
+  }
   function renderAckStats(s) {
     var box = $('ackStats'); box.textContent = '';
     var n = VERDICTS.concat(['판정 없음']).reduce(function (a, k) { return a + ((s || {})[k] || 0); }, 0);
@@ -686,6 +725,23 @@ h1,h2{margin:0}
         var ch = document.createElement('a'); ch.textContent = ' 고치기'; ch.href = '#'; ch.style.cssText = 'margin-left:6px;font-size:12px';
         ch.onclick = function (ev) { ev.preventDefault(); av.replaceWith(verdictBox(j, [], '판정 저장', j.ackVerdict)); };
         av.appendChild(ch); now.appendChild(av);
+      }
+      if (j.skipSuggest) { var sg = document.createElement('div'); sg.textContent = '장비 시험 불필요로 보임: ' + j.skipSuggest; sg.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#b54708;font-size:12px'; now.appendChild(sg); }
+      if (j.canSkip || j.skipped !== undefined) {
+        var sk = document.createElement('a'); sk.href = '#'; sk.textContent = j.canSkip ? '검증 제외' : '제외 취소'; sk.style.cssText = 'display:inline-block;margin-right:8px;font-weight:400;font-size:12px';
+        if (!j.canSkip) sk.title = '제외 사유: ' + (j.skipped || '(없음)');
+        sk.onclick = async function (ev) {
+          ev.preventDefault();
+          var body = { job: j.id };
+          if (j.canSkip) { var why = prompt((j.issueKey || j.id) + ' 을(를) 장비 시험 없이 끝냅니다. 사유를 적어 주세요.', j.skipSuggest ? 'CI·스크립트·문서 변경이라 장비 시험 불필요' : ''); if (!why) return; body.why = why; }
+          else { if (!confirm((j.issueKey || j.id) + ' 의 검증 제외를 풀고 검증1 대기로 되돌립니다.')) return; body.undo = true; }
+          try {
+            var res = await fetch('/api/verify-skip', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+            var d = await res.json(); if (!d.ok) alert(d.message || '바꾸지 못했습니다.');
+          } catch (e) { alert('서버에 닿지 않습니다.'); }
+          poll();
+        };
+        now.appendChild(sk);
       }
       if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) {
         var why = (j.deviceBlocked || {})[dv];

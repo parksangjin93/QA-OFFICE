@@ -900,6 +900,7 @@ def _archive_job(src, job, reason):
     os.makedirs(dst_dir, exist_ok=True)
     job["removedAt"] = now_iso()
     job["removedWhy"] = reason
+    _CLOSE["at"] = 0
     jid = os.path.basename(src)[:-5]
     dst = os.path.join(dst_dir, jid + ".json")
     if os.path.exists(dst):
@@ -1036,8 +1037,121 @@ def ack_stats():
     return v
 
 
+NO_DEVICE_RE = re.compile(r"^(\.gitlab-ci\.yml|\.gitlab/.*|ci/.*|bin/[^/]+\.py|.*\.md|docs?/.*|(.*/)?test_[^/]+\.py)$")
+CLOSE_HOW = ("자동 검증 + 직접 시험", "자동 검증만", "직접 시험만", "시험 안 함", "다른 커밋으로 대체")
+_CLOSE = {"at": 0, "rows": [], "stats": {}}
+
+
+def skip_suggest(job):
+    """바뀐 파일이 전부 CI·호스트 스크립트·문서면 '장비 시험 불필요로 보임'이라고 알려 준다. 정하는 것은 사람이다."""
+    files = (job.get("inputs") or {}).get("files") or []
+    if not files or not all(NO_DEVICE_RE.match(str(f)) for f in files):
+        return None
+    return "바뀐 파일 %d개가 전부 CI·스크립트·문서 (%s%s)" % (len(files), ", ".join(files[:2]), " 외" if len(files) > 2 else "")
+
+
+def act_verify_skip(body):
+    """장비 시험을 안 하는 일감으로 표시하거나(사유 필수) 그 표시를 푼다. 검증이 요청됐거나 돈 일감은 받지 않는다."""
+    jid = str(body.get("job") or "")
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
+        raise ValueError("작업 id 형식이 아닙니다")
+    path = os.path.join(BASE, "queue", jid + ".json")
+    job = json.loads(read_text(path))
+    steps = job.setdefault("steps", {})
+    if body.get("undo"):
+        if steps.get("verify1") != "검증 제외":
+            raise Refused("검증 제외로 표시된 일감이 아닙니다.")
+        steps["verify1"] = steps["verify2"] = "대기"
+        job["verifySkipPrev"] = job.pop("verifySkip", None)
+        if job.get("state") == "검증 제외":
+            job["state"] = "장비 시험 대기"
+        audit("verify-skip-undo", jid)
+        msg = "검증 제외를 풀었습니다."
+    else:
+        why = str(body.get("why") or "").strip()[:300]
+        if not why:
+            raise Refused("검증 제외 사유를 적어 주세요.")
+        if steps.get("tc") != "완료" or steps.get("verify1") != "대기":
+            raise Refused("검증1 이 대기인 일감만 제외할 수 있습니다.")
+        if (job.get("verifyRequest") or {}).get("state") in ("요청됨", "시작함"):
+            raise Refused("검증이 요청됐거나 도는 중입니다.")
+        steps["verify1"] = steps["verify2"] = "검증 제외"
+        job["state"] = "검증 제외"
+        job["verifySkip"] = {"by": "사용자", "at": now_iso(), "why": why}
+        audit("verify-skip", jid, why)
+        msg = "검증 제외로 표시했습니다."
+    write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    return {"ok": True, "message": msg}
+
+
+def _close_how(job):
+    """마감 사유. 사람이 고른 값이 먼저고, 검증 제외로 끝난 일감은 '시험 안 함'으로 본다."""
+    how = (job.get("closed") or {}).get("how")
+    if how in CLOSE_HOW:
+        return how
+    return "시험 안 함" if (job.get("steps") or {}).get("verify1") == "검증 제외" else None
+
+
+def act_job_close(body):
+    """보관된 일감을 어떻게 끝냈는지 적는다. 검증 실적 집계에 쓴다."""
+    jid = str(body.get("job") or "")
+    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
+        raise ValueError("작업 id 형식이 아닙니다")
+    path = os.path.join(BASE, "archive", "jobs", jid + ".json")
+    if not os.path.isfile(path):
+        raise ValueError("보관된 작업을 찾지 못했습니다")
+    how = str(body.get("how") or "")
+    if how not in CLOSE_HOW:
+        raise Refused("마감 사유를 골라 주세요: " + " / ".join(CLOSE_HOW))
+    job = json.loads(read_text(path))
+    if how.startswith("자동 검증") and not job.get("verify1"):
+        raise Refused("검증1 기록이 없는 일감입니다. 다른 사유를 골라 주세요.")
+    job["closed"] = {"how": how, "note": str(body.get("note") or "").strip()[:300], "at": now_iso()}
+    write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+    _CLOSE["at"] = 0
+    audit("job-close", jid, how)
+    return {"ok": True, "message": "마감 사유를 적었습니다: " + how}
+
+
+def close_info():
+    """보관된 일감의 마감 사유 건수와, 아직 안 고른 일감. 공유 폴더를 매번 읽지 않게 60초 동안 기억한다."""
+    if time.time() - _CLOSE["at"] < 60:
+        return _CLOSE
+    rows, stats, root = [], dict((k, 0) for k in CLOSE_HOW + ("사유 없음",)), os.path.join(BASE, "archive", "jobs")
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            job = json.loads(read_text(os.path.join(root, n)))
+        except Exception:
+            continue
+        how = _close_how(job)
+        stats[how or "사유 없음"] += 1
+        if how:
+            continue
+        title = ((job.get("commits") or [{}])[0].get("title") or "")[:60]
+        rows.append({"id": n[:-5], "issueKey": job.get("issueKey"), "sha": (job.get("sha") or "")[:8], "title": title,
+                     "why": job.get("removedWhy"), "at": (job.get("removedAt") or "")[:10], "v1": bool(job.get("verify1")),
+                     "suggest": skip_suggest(job)})
+    rows.sort(key=lambda r: r["at"], reverse=True)
+    _CLOSE.update(at=time.time(), rows=rows, stats=stats)
+    return _CLOSE
+
+
 def _job_row_request(row, job):
     """시작 요청 상태와, 사람이 봐야 하는 검증 결과를 줄에 붙인다."""
+    st1 = (job.get("steps") or {}).get("verify1")
+    if st1 == "검증 제외":
+        row["skipped"] = (job.get("verifySkip") or {}).get("why") or ""
+    elif st1 == "대기" and (job.get("steps") or {}).get("tc") == "완료":
+        row["canSkip"] = True
+        sg = skip_suggest(job)
+        if sg:
+            row["skipSuggest"] = sg
     issues = _open_issues(job)
     if issues and (job.get("verifyAck") or {}).get("for") != _ack_key(job):
         # 실패·반박이 남았는데 초안이 이미 보관돼 있다고 끝남으로 넘기지 않는다.
@@ -1212,6 +1326,11 @@ def load_pipeline(out):
         pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
+    try:
+        ci = close_info()
+        out["closePending"], out["closeStats"] = ci["rows"], ci["stats"]
+    except Exception:
+        out["closePending"], out["closeStats"] = [], {}
     try:
         out["ackStats"] = ack_stats()
     except Exception:
@@ -2084,6 +2203,8 @@ ACTIONS = {
     "/api/unpost": act_unpost,
     "/api/verify-request": act_verify_request,
     "/api/verify-ack": act_verify_ack,
+    "/api/verify-skip": act_verify_skip,
+    "/api/job-close": act_job_close,
     "/api/job-remove": act_job_remove,
     "/api/build-request": act_build_request,
     "/api/regress-approve": act_regress_approve,
