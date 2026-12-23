@@ -171,6 +171,31 @@ def psu_hold(conf, device):
         return {"dut": "?"}
 
 
+def preflight(conf, device):
+    """설정의 preflight 에 이 장비의 점검 명령이 있으면 돌린다. 통과하거나 명령이 없으면 "", 아니면 멈춘 이유.
+    명령은 읽기만 해야 한다. 종료 코드 0 이 통과이고, 표준 출력 마지막 줄이 JSON({"problems": [...]})이면 그 내용을 이유로 쓴다."""
+    cmd = (conf.get("preflight") or {}).get(device)
+    if not cmd:
+        return ""
+    try:
+        r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=120,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return "점검 명령이 120초 안에 끝나지 않음"
+    except Exception as e:
+        return "점검 명령을 돌리지 못함 (%s)" % type(e).__name__
+    out = r.stdout.decode("utf-8", "replace").strip()
+    print("사전 점검(%s): 종료 %s %s" % (device, r.returncode, out[-200:]))
+    if r.returncode == 0:
+        return ""
+    try:
+        probs = json.loads(out.splitlines()[-1]).get("problems") or []
+        why = "; ".join(str(x) for x in probs)
+    except Exception:
+        why = ""
+    return (why or out[-200:] or "점검 명령이 실패(종료 코드 %s)" % r.returncode)[:400]
+
+
 def take_lock(lock, data, max_min):
     """잠금 파일을 새로 만든다. 이미 있으면(다른 실행이 방금 잡았으면) False. 너무 오래된 잠금은 지우고 잡는다."""
     os.makedirs(os.path.dirname(lock), exist_ok=True)
@@ -492,6 +517,8 @@ def main():
         for r in fw_roots:
             if r:
                 print("FW 폴더 %s: %s" % ("읽힘" if os.path.isdir(r) else "안 읽힘", r))
+        pf = conf.get("preflight") or {}
+        print("사전 점검 명령이 있는 장비: %s" % (", ".join(sorted(pf)) or "없음"))
         print("이 스크립트 위치: %s" % os.path.abspath(__file__))
         return 0
     if not rows:
@@ -583,6 +610,18 @@ def main():
                        % (held.get("dut"), datetime.now(KST).strftime("%H:%M")))
         print("PSU 전압이 바뀌어 있어 기다림: " + job["id"])
         return 0
+    if step == "verify1":
+        # 사전 점검(2026-12-23): 장비가 검증을 시작해도 되는 상태인지 먼저 본다. 안 되면 Claude 를 띄우지 않고 멈춘다.
+        bad = preflight(conf, device)
+        if bad:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+            update_request(job_path, state="멈춤", endedAt=now_iso(), waiting="",
+                           why="사전 점검에서 멈춤(검증은 시작하지 않음): %s. 장비 상태를 정리한 뒤 다시 눌러 주세요." % bad)
+            print("사전 점검에서 멈춤: %s — %s" % (job["id"], bad))
+            return 1
     try:
         folder = "qa_base_" + "".join(c for c in device if c.isalnum() or c == "_") if step == "verify1" and device else "qa_base"
         local = make_local(base, cwd, job, step, folder, device=device, before=bool(conf.get("beforeRun")))
