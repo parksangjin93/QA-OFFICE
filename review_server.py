@@ -983,18 +983,57 @@ def _open_issues(job):
     return out
 
 
+ACK_VERDICTS = ("실제 결함", "TC·환경 문제", "문제 아님")
+_ACK_STATS = {"at": 0, "v": {}}
+
+
 def act_verify_ack(body):
-    """검증 결과를 사람이 봤다는 표시. 실패·반박이 남은 작업은 이 표시가 있어야 끝남으로 넘어간다."""
+    """검증 결과를 사람이 봤다는 표시와 그 판정. 실패·반박이 남은 작업은 이 표시가 있어야 끝남으로 넘어간다.
+    판정은 '검증이 실제로 잡은 결함' 집계에 쓴다. 이미 확인한 작업도 판정만 다시 적을 수 있다."""
     jid = str(body.get("job") or "")
-    if not re.match(r"^[A-Za-z0-9._-]+$", jid):
-        raise ValueError("작업 id 형식이 아닙니다")
-    path = os.path.join(BASE, "queue", jid + ".json")
+    path = _job_file(jid)
+    if not path:
+        raise ValueError("작업을 찾지 못했습니다")
+    verdict = str(body.get("verdict") or "")
+    if verdict not in ACK_VERDICTS:
+        raise Refused("판정을 골라 주세요: " + " / ".join(ACK_VERDICTS))
     job = json.loads(read_text(path))
     if not _open_issues(job):
         raise Refused("확인할 검증 결과가 없습니다.")
-    job["verifyAck"] = {"at": now_iso(), "for": _ack_key(job), "issues": _open_issues(job)}
+    old = job.get("verifyAck") or {}
+    same = old.get("for") == _ack_key(job)
+    job["verifyAck"] = {"at": old.get("at") if same else now_iso(), "for": _ack_key(job), "issues": _open_issues(job),
+                        "verdict": verdict, "note": str(body.get("note") or "").strip()[:300], "verdictAt": now_iso()}
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
-    return {"ok": True, "message": "확인함으로 표시했습니다."}
+    _ACK_STATS["at"] = 0
+    return {"ok": True, "message": "판정을 적었습니다: " + verdict}
+
+
+def ack_stats():
+    """실패·반박이 나온 일감의 판정 건수(현황판 + 보관). 공유 폴더를 매번 읽지 않게 60초 동안 기억한다."""
+    if time.time() - _ACK_STATS["at"] < 60:
+        return _ACK_STATS["v"]
+    v = dict((k, 0) for k in ACK_VERDICTS + ("판정 없음",))
+    for sub in ("queue", os.path.join("archive", "jobs")):
+        root = os.path.join(BASE, sub)
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for n in names:
+            if not n.endswith(".json"):
+                continue
+            try:
+                job = json.loads(read_text(os.path.join(root, n)))
+            except Exception:
+                continue
+            if not _open_issues(job):
+                continue
+            a = job.get("verifyAck") or {}
+            k = a.get("verdict") if a.get("for") == _ack_key(job) else None
+            v[k if k in ACK_VERDICTS else "판정 없음"] += 1
+    _ACK_STATS.update(at=time.time(), v=v)
+    return v
 
 
 def _job_row_request(row, job):
@@ -1004,6 +1043,12 @@ def _job_row_request(row, job):
         # 실패·반박이 남았는데 초안이 이미 보관돼 있다고 끝남으로 넘기지 않는다.
         row["now"] = "검증 결과 확인 필요"
         row["needAck"] = issues
+    elif issues:
+        ack = job.get("verifyAck") or {}
+        if ack.get("verdict") in ACK_VERDICTS:
+            row["ackVerdict"] = {"verdict": ack["verdict"], "note": ack.get("note") or ""}
+        else:
+            row["needVerdict"] = issues
     req = job.get("verifyRequest") or {}
     label = REQ_LABEL.get(req.get("step"), "")
     if req.get("state") == "요청됨":
@@ -1167,6 +1212,10 @@ def load_pipeline(out):
         pass
     # 진행 중인 줄은 전부, 끝난 줄은 최근 것만 보낸다.
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
+    try:
+        out["ackStats"] = ack_stats()
+    except Exception:
+        out["ackStats"] = {}
     try:
         out["regressArchived"] = regress_archived()
     except Exception:

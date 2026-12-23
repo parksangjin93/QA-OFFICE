@@ -113,6 +113,7 @@ h1,h2{margin:0}
   <section class="panel" style="margin:0 0 14px">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:15px">일감별 진행 현황</h2><span class="quiet" id="jobNote"></span></div>
     <div id="regPending" style="margin:6px 0 0;font-size:13px"></div>
+    <div id="ackStats" style="margin:4px 0 0;font-size:13px"></div>
     <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
@@ -344,6 +345,7 @@ h1,h2{margin:0}
     });
     renderJobs(data.jobs || []);
     renderRegPending((data.jobs || []).concat(data.regressArchived || []));
+    renderAckStats(data.ackStats);
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -517,6 +519,40 @@ h1,h2{margin:0}
   $('skel').addEventListener('click', function (e) { if (e.target === $('skel')) closeSkeleton(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSkeleton(); });
 
+  // 검증 실패·반박을 본 뒤의 판정. 골라야 버튼이 눌린다. '실제 결함' 건수가 검증이 잡은 결함 집계가 된다.
+  var VERDICTS = ['실제 결함', 'TC·환경 문제', '문제 아님'];
+  var verdictDraft = {};
+  function verdictBox(j, issues, label, cur) {
+    var box = document.createElement('div'); box.className = 'vbox'; box.style.cssText = 'font-weight:400;font-size:12px;margin-top:2px;white-space:normal';
+    var d = verdictDraft[j.id] || (verdictDraft[j.id] = { verdict: cur ? cur.verdict : '', note: cur ? cur.note : '' });
+    var sel = document.createElement('select'); sel.style.cssText = 'font:inherit;margin-right:4px';
+    [''].concat(VERDICTS).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v || '판정 고르기'; sel.appendChild(o); });
+    sel.value = d.verdict;
+    var note = document.createElement('input'); note.type = 'text'; note.placeholder = '한 줄 메모(선택)'; note.maxLength = 300; note.value = d.note;
+    note.style.cssText = 'font:inherit;width:170px;margin-right:4px';
+    var ab = document.createElement('button'); ab.type = 'button'; ab.textContent = label; ab.disabled = !d.verdict;
+    ab.style.cssText = 'border:1px solid #6b6558;color:#3d434d;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
+    sel.onchange = function () { d.verdict = sel.value; ab.disabled = !sel.value; };
+    note.oninput = function () { d.note = note.value; };
+    ab.onclick = async function () {
+      if (label === '확인함' && !confirm((j.issueKey || j.id) + ' 의 검증 결과(' + issues.join(', ') + ')를 "' + sel.value + '"(으)로 확인했다고 표시합니다. 표시하면 이 일감은 끝남으로 넘어갑니다.')) return;
+      try {
+        var res = await fetch('/api/verify-ack', { method: 'POST', body: JSON.stringify({ job: j.id, verdict: sel.value, note: note.value }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
+        var r = await res.json(); if (!r.ok) alert(r.message || '표시하지 못했습니다.'); else delete verdictDraft[j.id];
+      } catch (e) { alert('서버에 닿지 않습니다.'); }
+      ab.blur(); poll();
+    };
+    box.appendChild(sel); box.appendChild(note); box.appendChild(ab);
+    return box;
+  }
+  function renderAckStats(s) {
+    var box = $('ackStats'); box.textContent = '';
+    var n = VERDICTS.concat(['판정 없음']).reduce(function (a, k) { return a + ((s || {})[k] || 0); }, 0);
+    if (!n) return;
+    var t = document.createElement('span'); t.style.fontWeight = '600'; t.textContent = '검증에서 걸린 일감 ' + n + '개'; box.appendChild(t);
+    var r = document.createElement('span'); r.style.marginLeft = '8px';
+    r.textContent = VERDICTS.map(function (k) { return k + ' ' + (s[k] || 0); }).join(' · ') + (s['판정 없음'] ? ' · 판정 없음 ' + s['판정 없음'] : ''); box.appendChild(r);
+  }
   // 회귀 후보 중 승인 안 한 건수. 한 번도 고르지 않은 일감(아직 안 봄)만 눈에 띄게 하고, 고르고 남긴 것은 숫자만 적는다.
   function regLeft(j) { var r = j.regress; return r ? Math.max(0, (r['후보'] || 0) - (r.approved || 0)) : 0; }
   function renderRegPending(jobs) {
@@ -576,6 +612,7 @@ h1,h2{margin:0}
   }
   function renderJobs(all) {
     lastJobs = all;
+    var ae = document.activeElement; if (ae && ae.closest && ae.closest('.vbox') && ae.tagName !== 'BUTTON') return;  // 판정을 적는 중에는 줄을 다시 그리지 않는다
     var t = $('jobTable'); t.textContent = '';
     var doneN = all.filter(function (j) { return j.done; }).length;
     var jobs = showDone ? all : all.filter(function (j) { return !j.done; });
@@ -638,17 +675,17 @@ h1,h2{margin:0}
       if (j.needAck) {
         now.style.color = '#b42318';
         var na = document.createElement('div'); na.textContent = j.needAck.join(' · '); na.style.cssText = 'font-weight:400;color:#6b6558;font-size:12px'; now.appendChild(na);
-        var ab = document.createElement('button'); ab.type = 'button'; ab.textContent = '확인함';
-        ab.style.cssText = 'border:1px solid #6b6558;color:#3d434d;background:transparent;border-radius:8px;padding:2px 10px;font:inherit;font-weight:600;cursor:pointer';
-        ab.onclick = async function () {
-          if (!confirm((j.issueKey || j.id) + ' 의 검증 결과(' + j.needAck.join(', ') + ')를 확인했다고 표시합니다. 표시하면 이 일감은 끝남으로 넘어갑니다.')) return;
-          try {
-            var res = await fetch('/api/verify-ack', { method: 'POST', body: JSON.stringify({ job: j.id }), headers: { 'Content-Type': 'application/json', 'X-QA-Review': '1' } });
-            var d = await res.json(); if (!d.ok) alert(d.message || '표시하지 못했습니다.');
-          } catch (e) { alert('서버에 닿지 않습니다.'); }
-          poll();
-        };
-        now.appendChild(ab);
+        now.appendChild(verdictBox(j, j.needAck, '확인함'));
+      } else if (j.needVerdict) {
+        now.appendChild(verdictBox(j, j.needVerdict, '판정 저장'));
+      } else if (j.ackVerdict && verdictDraft[j.id]) {
+        now.appendChild(verdictBox(j, [], '판정 저장', j.ackVerdict));
+      } else if (j.ackVerdict) {
+        var av = document.createElement('div'); av.textContent = '판정: ' + j.ackVerdict.verdict + (j.ackVerdict.note ? ' — ' + j.ackVerdict.note : '');
+        av.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;font-size:12px;color:' + (j.ackVerdict.verdict === '실제 결함' ? '#b42318' : '#6b6558');
+        var ch = document.createElement('a'); ch.textContent = ' 고치기'; ch.href = '#'; ch.style.cssText = 'margin-left:6px;font-size:12px';
+        ch.onclick = function (ev) { ev.preventDefault(); av.replaceWith(verdictBox(j, [], '판정 저장', j.ackVerdict)); };
+        av.appendChild(ch); now.appendChild(av);
       }
       if (j.canStart === 'verify1') (j.devices || []).forEach(function (dv) {
         var why = (j.deviceBlocked || {})[dv];
