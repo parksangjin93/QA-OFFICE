@@ -398,6 +398,18 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # verify_report.py 는 이 파일 옆에 있다
 
     rows = pending(base)
+    # 다른 PC 장비의 검증1 요청은 건드리지 않는다(2026-12-23). 장비 이름이 이 PC 설정의 groups 에 있어야 집는다.
+    # groups 가 비어 있는 설정(예전 방식)과 장비 이름이 없는 요청은 전처럼 집는다. 검증2 는 장비를 안 써서 가리지 않는다.
+    my_devs = set(conf.get("groups") or {})
+
+    def _mine(job):
+        req = job["verifyRequest"]
+        dev = str(req.get("device") or "")
+        return req.get("step") != "verify1" or not dev or not my_devs or dev in my_devs
+    others = [r for r in rows if not _mine(r[2])]
+    rows = [r for r in rows if _mine(r[2])]
+    for _, _p, j in others:
+        print("다른 PC 장비 요청이라 건드리지 않음: %s (%s)" % (j.get("id"), j["verifyRequest"].get("device")))
     # 검증2 는 로그만 읽고 장비를 건드리지 않아서 검증1 이 도는 동안에도 시작한다(2026-12-15). 검증2 끼리는 한 번에 하나다.
     # 검증1 은 릴레이 묶음마다 잠금을 따로 둔다(2026-12-18). 묶음이 다른 장비끼리는 maxParallel 개까지 같이 돈다.
     locks = {"verify2": os.path.join(base, "status", "verify_trigger_verify2.lock")}
