@@ -125,7 +125,7 @@ duts:
     pdu_vcc_alias: "CRX3212 VCC"
   - name: vmc8pro
     product: VMC
-    serial_port: "COM4"
+    serial_port: "COM36"            # 2026-12-24 사용자 확인: COM4 에서 COM36 으로 바뀜
     log_dir: "C:/qa-bench/log/VMC8PRO"
     coterm_url: "http://127.0.0.1:8768/mcp"
     pdu_url: "http://127.0.0.1:8768/mcp/PDU"
