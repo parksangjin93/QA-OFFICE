@@ -20,7 +20,7 @@
 ## 2. 장비 콘솔과 전원
 
 - 장비 콘솔과 PDU 릴레이는 CoTerm 이 쥐고 있다. 하네스는 `--source coterm` 으로 CoTerm 의 로컬 HTTP(8768) 를 거친다. 포트를 직접 열지 않는다.
-- CoTerm(CRX 쪽, `C:\Users\psj\Desktop\CoTerm_crx`) 이 떠 있고 콘솔 COM3(trx3208)·COM4(vmc8pro)·COM6(crx3212) 과 전원 탭(COM40)이 열려 있어야 한다. 아니면 하네스가 그 장비를 건너뛴다(skip). skip 이 나오면 멈춘다.
+- CoTerm(CRX 쪽, `C:\Users\psj\Desktop\CoTerm_crx`) 이 떠 있고 콘솔 COM3(trx3208)·COM36(vmc8pro)·COM6(crx3212) 과 전원 탭(COM40)이 열려 있어야 한다. 아니면 하네스가 그 장비를 건너뛴다(skip). skip 이 나오면 멈춘다.
 - 사람도 같은 CoTerm 창을 쓴다. 하네스가 보낸 명령은 창에 `[TX:mcp]` 로 표시된다.
 - ACC 채널: crx3212 = CH2, trx3208 = CH4, vmc8pro = CH4(둘이 같이 씀. 한쪽 ACC 사이클이 다른 쪽도 재부팅시킨다). VCC 채널: crx3212 = CH1, vmc8pro = CH3, trx3208 = CH5, xvm508 = CH7(ACC 는 CH8). CH6 은 고장이라 안 쓴다. 하네스는 그 장비의 ACC 채널과, `A("COLD_BOOT")` 때의 자기 VCC 채널만 건드릴 수 있게 막혀 있다. 콜드부트가 조건인 TC 는 `COLD_BOOT` 로 하고, 재부팅만 필요하면 `HARD_REBOOT` 나 `ACC_CYCLE` 을 쓴다. trx3208 과 vmc8pro 는 ACC 를 같이 써서 한쪽 `COLD_BOOT` 가 다른 쪽을 ACC 사이클로 재부팅시킨다.
 - 장비 로그인은 엔터 → 1초 → 계정 → 1초 → 비밀번호 순서다. 하네스와 도구가 알아서 한다.
