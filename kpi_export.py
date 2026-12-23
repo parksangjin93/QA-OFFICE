@@ -233,10 +233,10 @@ def rack():
                       "group": d.get("group") or None, "fam": fam, "counts": counts, "_cases": d["cases"],
                       # 검증1 뒤에 커밋 빌드 그대로 돈 회차는 랙이 fwKind 로 표시한다(2026-12-23). 없으면 예전 결과이고 정식 RC 다.
                       "fwKind": d.get("fwKind") or "정식 RC", "fwSha": d.get("fwSha") or None, "afterJob": d.get("afterJob") or None})
-    # 커밋 빌드로 돈 실행은 정기 회귀(정식 RC) 통계에 섞지 않고 따로 모은다.
+    # 커밋 빌드로 돈 실행도 정기 회차에 넣는다(사용자 2026-12-24: 랙 crx3212 를 커밋 빌드로 계속 돌림. 장비가 통째로 빠지지 않게).
+    # 어떤 빌드였는지는 실행마다 fwKind 로, 회차에는 rcs 의 "(커밋 빌드)" 표시로 남긴다. commitRuns 는 그 실행들만 따로 본 목록이다.
     commit_runs = [{k2: v for k2, v in f.items() if not k2.startswith("_")} for f in files if f["fwKind"] != "정식 RC"]
     commit_runs.sort(key=lambda r: str(r.get("at") or ""))
-    files = [f for f in files if f["fwKind"] == "정식 RC"]
     files.sort(key=lambda r: (r["fam"], str(r.get("at") or "")))
     rounds, cases = [], {}
     for f in files:
@@ -250,8 +250,9 @@ def rack():
             rounds.append(last)
         last["_t"] = cur or last["_t"]
         last["duts"].append(f["dut"])
-        if f["rc"] and "%s %s" % (f["product"], f["rc"]) not in last["rcs"]:
-            last["rcs"].append("%s %s" % (f["product"], f["rc"]))
+        tag = f["rc"] if f["fwKind"] == "정식 RC" else "%s(커밋 빌드)" % str(f["fw"] or "?")[:24]
+        if tag and "%s %s" % (f["product"], tag) not in last["rcs"]:
+            last["rcs"].append("%s %s" % (f["product"], tag))
         for k, v in f["counts"].items():
             last["counts"][k] = last["counts"].get(k, 0) + v
         for c in f["_cases"]:
