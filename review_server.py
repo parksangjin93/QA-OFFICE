@@ -287,7 +287,11 @@ def device_pick(job, devices):
     pk = _device_pick_base(job, bases if len(bases) >= 2 else devices)
     if not pk or len(bases) == len(devices):
         return pk
-    used, missed = [], []
+    used, missed, busy = [], [], []
+    try:
+        in_harness = set(h["device"] for h in harness_locks())
+    except Exception:
+        in_harness = set()
 
     def site(d):
         r = "rack_" + d
@@ -295,6 +299,10 @@ def device_pick(job, devices):
             return d
         if _device_blocked(r):
             missed.append(r)
+            return d
+        # 랙 장비가 정기 하네스 회차 중이면 회차가 끝날 때까지(최대 2시간 반) 기다린다. 회사 PC 장비가 되면 그쪽을 추천한다(사용자 2026-12-24).
+        if r in in_harness and not _device_blocked(d):
+            busy.append(r)
             return d
         used.append(r)
         return r
@@ -305,6 +313,8 @@ def device_pick(job, devices):
         out["why"] += ". 랙 장비 먼저"
     if missed:
         out["why"] += ". %s 는 지금 안 돼서 회사 PC 장비로" % ", ".join(sorted(set(missed)))
+    if busy:
+        out["why"] += ". %s 는 하네스 도는 중이라 회사 PC 장비로(랙 버튼을 누르면 회차가 끝난 뒤 시작)" % ", ".join(sorted(set(busy)))
     return out
 
 
