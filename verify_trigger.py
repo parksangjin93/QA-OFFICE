@@ -385,6 +385,51 @@ def sync_back(base, local, job_path, jid, step):
 
 
 LOG_MAX = 200 * 1024 * 1024
+LOGIN_REFRESH_S = 6 * 3600
+
+
+def login_state(base, exe, force=False):
+    """이 PC 의 Claude 로그인 상태(2026-12-24). 무인 실행은 PC 에 저장된 로그인으로 도는데 그 로그인에는 만료일이 있다.
+    `claude auth status` 를 읽기만 하고, 결과를 status\\claude_login_<PC 이름>.json 에 적어 현황판이 보게 한다.
+    토큰(CLAUDE_CODE_OAUTH_TOKEN)이 있으면 저장된 로그인을 쓰지 않으므로 만료를 보지 않는다. 토큰 값은 읽어 적지 않는다.
+    돌려주는 값: {"host", "at", "token"(출처 한 단어), "loggedIn", "expiresAt", "expired"} 또는 확인하지 못하면 None."""
+    path = os.path.join(base, "status", "claude_login_%s.json" % "".join(c for c in socket.gethostname() if c.isalnum() or c in "-_"))
+    if not force:
+        try:
+            if time.time() - os.path.getmtime(path) < LOGIN_REFRESH_S:
+                return load_json(path)
+        except (OSError, ValueError):
+            pass
+    try:
+        import claude_auth
+        st = {"host": socket.gethostname(), "at": now_iso(), "token": claude_auth.source(), "loggedIn": None, "expiresAt": None, "expired": False}
+        if st["token"] == "없음":
+            p = subprocess.run([exe, "auth", "status"], capture_output=True, timeout=40, env=claude_auth.env(),
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            text = p.stdout.decode("utf-8", "replace")
+            data = json.loads(text[text.index("{"):text.rindex("}") + 1])
+            st["loggedIn"] = bool(data.get("loggedIn"))
+            st["expiresAt"] = data.get("loginExpiresAt") or None
+            if st["expiresAt"]:
+                end = datetime.fromisoformat(str(st["expiresAt"]).replace("Z", "+00:00"))
+                st["expired"] = end <= datetime.now(end.tzinfo)
+                st["expiresAt"] = end.astimezone(KST).replace(microsecond=0).isoformat()
+        write_json_atomic(path, st)
+        return st
+    except Exception as e:
+        print("Claude 로그인 상태를 확인하지 못함(검증은 막지 않음): %s" % type(e).__name__)
+        return None
+
+
+def login_block(st):
+    """로그인 때문에 검증을 띄워도 바로 죽을 상태면 그 이유. 아니거나 모르면 ''."""
+    if not st or st.get("token") != "없음":
+        return ""
+    if st.get("loggedIn") is False:
+        return "이 PC(%s)에 Claude 로그인이 없습니다" % st.get("host")
+    if st.get("expired"):
+        return "이 PC(%s)의 Claude 로그인이 %s 에 끝났습니다" % (st.get("host"), str(st.get("expiresAt"))[:16].replace("T", " "))
+    return ""
 
 
 def sync_logs(base, local, jid):
@@ -518,6 +563,10 @@ def main():
         return 2
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # verify_report.py 는 이 파일 옆에 있다
 
+    try:
+        login_state(base, exe)          # 6시간에 한 번 로그인 만료일을 읽어 현황판용 파일에 적는다
+    except Exception:
+        pass
     rows = pending(base)
     # 다른 PC 장비의 검증1 요청은 건드리지 않는다(2026-12-23). 장비 이름이 이 PC 설정의 groups 에 있어야 집는다.
     # groups 가 비어 있는 설정(예전 방식)과 장비 이름이 없는 요청은 전처럼 집는다. 검증2 는 장비를 안 써서 가리지 않는다.
@@ -594,6 +643,14 @@ def main():
         for r in fw_roots:
             if r:
                 print("FW 폴더 %s: %s" % ("읽힘" if os.path.isdir(r) else "안 읽힘", r))
+        ls = login_state(base, exe, force=True)
+        if not ls:
+            print("Claude 로그인: 확인하지 못함")
+        elif ls.get("token") != "없음":
+            print("Claude 로그인: 토큰으로 실행(%s). 저장된 로그인의 만료일은 보지 않음" % ls.get("token"))
+        else:
+            print("Claude 로그인: %s, 만료 %s%s" % ("있음" if ls.get("loggedIn") else "없음", ls.get("expiresAt") or "모름",
+                                                " — 이미 끝남. 검증을 시작하지 못한다" if ls.get("expired") else ""))
         pf = conf.get("preflight") or {}
         print("사전 점검 명령이 있는 장비: %s" % (", ".join(sorted(pf)) or "없음"))
         print("이 스크립트 위치: %s" % os.path.abspath(__file__))
@@ -663,6 +720,14 @@ def main():
         update_request(job_path, slot, state="멈춤", why="랙 PC 설정에 %s 작업 폴더(cwd)가 없음: %s" % (LABEL[step], cwd), endedAt=now_iso())
         return 1
 
+    # 로그인이 끝났으면 Claude 가 뜨자마자 죽는다. 잠금을 잡거나 작업 폴더를 만들기 전에 멈추고 이유를 우리말로 남긴다.
+    bad_login = login_block(login_state(base, exe, force=True))
+    if bad_login:
+        update_request(job_path, slot, state="멈춤", endedAt=now_iso(), waiting="",
+                       why="%s. 검증을 시작하지 않았고 장비는 건드리지 않았습니다. 그 PC 에서 claude auth login 으로 다시 로그인하거나, "
+                           "claude setup-token 으로 받은 토큰을 사용자 환경변수 CLAUDE_CODE_OAUTH_TOKEN 에 넣은 뒤 다시 눌러 주세요." % bad_login)
+        print("로그인 문제로 멈춤: %s — %s" % (job["id"], bad_login))
+        return 1
     device = str(req_of(job, slot).get("device") or "")
     if not take_lock(lock, {"job": job["id"], "step": step, "device": device, "host": socket.gethostname(), "pid": os.getpid(),
                             "at": now_iso()}, int(conf["timeoutMin"].get(step, 360))):

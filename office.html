@@ -116,6 +116,7 @@ h1,h2{margin:0}
     <div id="ackStats" style="margin:4px 0 0;font-size:13px"></div>
     <div id="closePending" style="margin:4px 0 0;font-size:13px"></div>
     <div id="harnessNow" style="margin:4px 0 0;font-size:13px"></div>
+    <div id="loginWarn" style="margin:4px 0 0;font-size:13px"></div>
     <div id="xvdReg" style="margin:6px 0 10px;font-size:13px"></div>
     <div style="overflow-x:auto"><table id="jobTable" style="width:100%;border-collapse:collapse;font-size:13px"></table></div>
     <span class="quiet">커밋 → 리뷰 → TC → 검증1(랙 PC 기기 검증) → 검증2(검증1 을 반박하는 검토) → 직접 시험·초안 → Jira. 검증 시작 버튼을 누르면 랙 PC 가 1~2분 안에 가져가서 시작합니다. Jira 일감이 완료 상태가 되거나 마지막 단계까지 끝나면 목록에서 숨깁니다. Jira 에는 자동으로 쓰지 않습니다.</span>
@@ -350,6 +351,7 @@ h1,h2{margin:0}
     renderAckStats(data.ackStats);
     renderClosePending(data.closePending || [], data.closeStats || {}, data.closeResults || {});
     renderHarnessNow(data.harnessLocks || []);
+    renderLoginWarn(data.logins || []);
     renderXvdRegress(data.xvdRegress || []);
     $('pcCompany').textContent = pcLine('회사 PC', data.pcs.company); $('pcRack').textContent = pcLine('랙 PC', data.pcs.rack);
     var bars = $('bars'); bars.textContent = '';
@@ -649,6 +651,15 @@ h1,h2{margin:0}
     });
   }
   // 하네스가 잡고 있는 장비. 이 장비로 검증1 을 누르면 하네스 회차가 끝난 뒤에 시작한다.
+  // 무인 검증이 쓰는 PC 별 Claude 로그인. 끝났거나 곧 끝나는 PC 만 보여 준다.
+  function renderLoginWarn(rows) {
+    var box = $('loginWarn'); box.textContent = '';
+    rows.filter(function (r) { return r.warn; }).forEach(function (r) {
+      var d = document.createElement('div'); d.style.cssText = 'color:#b42318;font-weight:600';
+      d.textContent = (r.host || 'PC') + ': ' + r.warn + '. 그 PC 에서 claude auth login 을 하거나 setup-token 토큰을 환경변수에 넣어야 합니다.';
+      box.appendChild(d);
+    });
+  }
   function renderHarnessNow(rows) {
     var box = $('harnessNow'); box.textContent = '';
     if (!rows.length) return;

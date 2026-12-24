@@ -1517,6 +1517,36 @@ def close_info():
 
 
 _HLOCK = {"at": 0, "rows": []}
+LOGIN_WARN_DAYS = 7
+
+
+def claude_logins():
+    """검증 실행기가 적어 둔 PC 별 Claude 로그인 상태(status\\claude_login_<PC>.json). 무인 검증은 PC 에 저장된 로그인으로
+    도는데 만료일이 있다. 끝났거나 LOGIN_WARN_DAYS 일 안에 끝나는 PC 만 warn 으로 표시한다. 토큰으로 도는 PC 는 해당 없음."""
+    import glob as _glob
+    rows = []
+    for path in sorted(_glob.glob(os.path.join(BASE, "status", "claude_login_*.json"))):
+        try:
+            d = json.loads(read_text(path))
+        except Exception:
+            continue
+        row = {"host": d.get("host"), "at": d.get("at"), "token": d.get("token") != "없음", "expiresAt": d.get("expiresAt"),
+               "loggedIn": d.get("loggedIn"), "daysLeft": None, "warn": ""}
+        if not row["token"]:
+            try:
+                end = datetime.fromisoformat(str(d.get("expiresAt")))
+                left = (end - datetime.now(end.tzinfo)).total_seconds() / 86400
+                row["daysLeft"] = int(left) if left >= 0 else -1
+            except (ValueError, TypeError):
+                pass
+            if d.get("loggedIn") is False:
+                row["warn"] = "Claude 로그인 없음. 이 PC 에서는 검증이 시작하지 못함"
+            elif row["daysLeft"] is not None and row["daysLeft"] < 0:
+                row["warn"] = "Claude 로그인이 %s 에 끝남. 이 PC 에서는 검증이 시작하지 못함" % str(d.get("expiresAt"))[:10]
+            elif row["daysLeft"] is not None and row["daysLeft"] <= LOGIN_WARN_DAYS:
+                row["warn"] = "Claude 로그인이 %d일 뒤(%s) 끝남. 그 뒤에는 이 PC 에서 검증이 시작하지 못함" % (row["daysLeft"], str(d.get("expiresAt"))[:10])
+        rows.append(row)
+    return rows
 
 
 def harness_locks():
@@ -1762,6 +1792,7 @@ def load_pipeline(out):
     out["jobs"] = [r for r in rows if not r["done"]][:60] + [r for r in rows if r["done"]][:30]
     try:
         out["harnessLocks"] = harness_locks()
+        out["logins"] = claude_logins()
     except Exception:
         out["harnessLocks"] = []
     try:
