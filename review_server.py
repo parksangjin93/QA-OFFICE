@@ -281,7 +281,35 @@ def _verify_devices(job):
 
 
 def device_pick(job, devices):
-    """검증1 장비 추천. 고를 장비가 둘 이상인 설정(bench_map.json 의 verify_pick 에 있는 것)에서만 쓴다.
+    """검증1 장비 추천. 제품을 고르는 규칙은 _device_pick_base 에 있고, 여기서는 같은 제품의 랙 장비(rack_<이름>)가
+    목록에 있고 지금 쓸 수 있으면 그쪽을 먼저 추천한다(2026-12-24). 랙이 안 되면 회사 PC 장비로 추천한다."""
+    bases = [d for d in devices if not d.startswith("rack_")]
+    pk = _device_pick_base(job, bases if len(bases) >= 2 else devices)
+    if not pk or len(bases) == len(devices):
+        return pk
+    used, missed = [], []
+
+    def site(d):
+        r = "rack_" + d
+        if r not in devices:
+            return d
+        if _device_blocked(r):
+            missed.append(r)
+            return d
+        used.append(r)
+        return r
+    out = dict(pk, device=site(pk["device"]), others=[site(d) for d in pk.get("others") or []])
+    if pk.get("also"):
+        out["also"] = site(pk["also"])
+    if used:
+        out["why"] += ". 랙 장비 먼저"
+    if missed:
+        out["why"] += ". %s 는 지금 안 돼서 회사 PC 장비로" % ", ".join(sorted(set(missed)))
+    return out
+
+
+def _device_pick_base(job, devices):
+    """검증1 장비 추천(제품 고르기). 고를 장비가 둘 이상인 설정(bench_map.json 의 verify_pick 에 있는 것)에서만 쓴다.
 
     규칙: 바뀐 파일 경로나 커밋 제목(절반 이상)이 한 제품만 가리키면 그 제품, 아니면(공통 코드) 대표 제품.
     여러 제품을 가리키면 대표 제품(그 안에 없으면 첫 제품)으로 하고 나머지는 직접 시험 몫으로 알린다.
@@ -487,7 +515,50 @@ ADB_EXE = r"C:\adb\adb.exe"
 V2_NONE_MSG = "검증1 에서 판정된 TC 가 없습니다(전부 미실행). 검증2 가 다시 볼 것이 없습니다. 검증1 을 다시 돌려야 합니다."
 
 
+_RUNNERS = {"at": 0, "rows": [], "locks": set()}
+RUNNER_DEAD_S = 600
+
+
+def _runner_blocked(device):
+    """이 장비를 집는 검증 실행기가 돌고 있지 않으면 그 이유. 실행기는 돌 때마다 status\\verify_trigger_alive_<PC>.json 을 적는다.
+    10분 넘게 안 적혔고 그 PC 가 잡은 검증 잠금도 없으면 꺼진 것으로 본다. 한 번도 안 적힌 장비는 랙 장비(rack_)만 막는다."""
+    import glob as _glob
+    c = _RUNNERS
+    if time.time() - c["at"] > 30:
+        rows, locks = [], set()
+        for path in _glob.glob(os.path.join(BASE, "status", "verify_trigger_alive_*.json")):
+            try:
+                rows.append(json.loads(read_text(path)))
+            except Exception:
+                pass
+        for path in _glob.glob(os.path.join(BASE, "status", "verify_trigger_*.lock")):
+            try:
+                cur = json.loads(read_text(path))
+                if cur.get("step") != "harness":          # 하네스가 잡은 잠금은 실행기가 살아 있다는 뜻이 아니다
+                    locks.add(str(cur.get("host") or ""))
+            except Exception:
+                pass
+        c.update(at=time.time(), rows=rows, locks=locks)
+    mine = [r for r in c["rows"] if device in (r.get("devices") or [])]
+    if not mine:
+        return "이 장비를 집는 실행기가 켜진 적이 없음(랙 PC 의 예약 작업이 꺼져 있음)" if device.startswith("rack_") else ""
+    last = max(mine, key=lambda r: str(r.get("at") or ""))
+    try:
+        age = (datetime.now(KST) - datetime.fromisoformat(str(last.get("at")))).total_seconds()
+    except (ValueError, TypeError):
+        return ""
+    if age > RUNNER_DEAD_S and str(last.get("host") or "") not in c["locks"]:
+        return "%s 의 검증 실행기가 꺼져 있음(마지막으로 돈 때 %s)" % (last.get("host"), str(last.get("at"))[5:16].replace("T", " "))
+    return ""
+
+
 def _device_blocked(device):
+    run = _runner_blocked(device)
+    rest = _device_blocked_conn(device)
+    return ", ".join(x for x in (run, rest) if x)
+
+
+def _device_blocked_conn(device):
     """검증1 을 이 장비로 지금 시작하면 바로 멈출 이유. 없거나 확인하지 못하면 ''.
 
     bench_map.json 의 verify_checks 에 적힌 장비만 본다: adb(시리얼이 adb devices 에 device 로 보여야 함),

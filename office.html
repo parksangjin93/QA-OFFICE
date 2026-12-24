@@ -408,7 +408,7 @@ h1,h2{margin:0}
     b.onclick = async function () {
       if (!cancel) {
         var msg = step === 'verify1'
-          ? (j.issueKey || j.id) + ' 검증1 을 회사 PC 의 ' + device + (also ? ' 와 ' + also + ' 두 대' : '') + ' 로 시작합니다.' + (also ? ' 두 대가 같은 TC 를 각자 돌리고, 결과가 다른 TC 를 현황판에 표시합니다.' : '') + '\n\n' + device + (also ? ', ' + also : '') + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험합니다. 끝나도 원래 버전으로 되돌리지 않고 커밋 빌드로 둡니다(이어서 직접 시험). 그동안 이 장비로 직접 시험할 수 없고, 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
+          ? (j.issueKey || j.id) + ' 검증1 을 ' + (/^rack_/.test(device) ? '랙 PC' : '회사 PC') + ' 의 ' + device + (also ? ' 와 ' + also + ' 두 대' : '') + ' 로 시작합니다.' + (also ? ' 두 대가 같은 TC 를 각자 돌리고, 결과가 다른 TC 를 현황판에 표시합니다.' : '') + '\n\n' + device + (also ? ', ' + also : '') + ' 의 펌웨어를 커밋 빌드로 바꿔서 시험합니다. 끝나도 원래 버전으로 되돌리지 않고 커밋 빌드로 둡니다(이어서 직접 시험). 그동안 이 장비로 직접 시험할 수 없고, 같은 ACC 채널을 쓰는 장비도 같이 재부팅됩니다.\n\n이 클릭이 펌웨어 교체 승인입니다. 시작할까요?'
           : (j.issueKey || j.id) + ' 검증2 를 시작합니다. 검증1 로그를 읽기만 하고 장비는 건드리지 않습니다. 시작할까요?';
         if (alt) msg = '이 커밋(' + (j.sha || '') + ')으로 만든 빌드가 없습니다. 같은 브랜치의 뒤 빌드 ' + alt + ' 로 검증합니다. 그 빌드는 이 커밋을 포함하지만 뒤에 들어온 다른 커밋도 같이 들어 있습니다.\n\n' + msg;
         if (!confirm(msg)) return;
@@ -851,7 +851,7 @@ h1,h2{margin:0}
           if (pk && pk.device === dv && !both) { rb.style.background = '#1d4ed8'; rb.style.color = '#fff'; }
           now.appendChild(rb); return;
         }
-        var bl = document.createElement('div'); bl.textContent = dv + ' 연결 안 됨: ' + why;
+        var bl = document.createElement('div'); bl.textContent = dv + ' 지금 안 됨: ' + why;
         bl.style.cssText = 'font-weight:400;white-space:normal;max-width:360px;color:#b42318;font-size:12px'; now.appendChild(bl);
       });
       else if (j.canStart) now.appendChild(reqBtn(j, j.canStart, false));

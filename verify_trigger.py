@@ -584,6 +584,16 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # verify_report.py 는 이 파일 옆에 있다
 
     try:
+        if args.check:
+            raise RuntimeError("점검(--check)은 살아 있음 표시를 남기지 않는다. 예약 작업이 실제로 돌 때만 남긴다")
+        # 살아 있음 표시(2026-12-24): 이 PC 의 실행기가 돌고 있고 어떤 장비를 집는지 현황판이 알게 한다.
+        # 꺼진 PC 의 장비로 "검증 시작"을 누르면 요청이 그대로 남기 때문이다.
+        write_json_atomic(os.path.join(base, "status", "verify_trigger_alive_%s.json" % "".join(c for c in socket.gethostname() if c.isalnum() or c in "-_")),
+                          {"host": socket.gethostname(), "at": now_iso(), "devices": sorted(conf.get("groups") or {}),
+                           "steps": sorted(conf.get("steps") or LABEL)})
+    except Exception:
+        pass
+    try:
         login_state(base, exe)          # 6시간에 한 번 로그인 만료일을 읽어 현황판용 파일에 적는다
     except Exception:
         pass
