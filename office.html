@@ -382,6 +382,7 @@ h1,h2{margin:0}
     chip.title = (v.by || '') + (v.fw ? ' · FW ' + v.fw : '') + (v.at ? ' · ' + String(v.at).slice(0, 16).replace('T', ' ') : '');
     return chip;
   }
+  var openGroups = {};   // 펼쳐 둔 Jira 일감(앞 커밋 줄)
   var showDone = false, lastJobs = [];
   // 둘째 장비의 검증1: 다시 시작하거나 요청을 취소한다. 일감의 검증1 단계는 건드리지 않는다.
   function extraBtn(j, device, cancel) {
@@ -757,13 +758,45 @@ h1,h2{margin:0}
     ['일감', '제품', '커밋', '리뷰', 'TC', '검증1', '검증2', '초안', '지금 단계'].forEach(function (h) {
       var th = document.createElement('th'); th.textContent = h; th.style.cssText = 'text-align:left;padding:6px 8px;border-bottom:1px solid #d8d2c4;font-weight:600;white-space:nowrap'; head.appendChild(th);
     });
-    jobs.forEach(function (j) {
+    // 같은 Jira 일감의 줄을 한데 모은다(2026-12-24). 줄은 푸시마다 하나씩 생겨서, 한 일감에 푸시가 여러 번이면 줄이 흩어진다.
+    // 마지막 커밋을 맨 위에 두고, 앞 커밋 가운데 검증을 시작하지 않았고 처리할 것도 없는 줄은 접어 둔다.
+    var groups = {}, order = [];
+    jobs.forEach(function (j) { var k = j.issueKey || ('_' + j.id); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(j); });
+    var ordered = [];
+    order.forEach(function (k) {
+      var g = groups[k].slice().sort(function (a, b) { return String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || String(b.id).localeCompare(String(a.id)); });
+      var latest = g[0];
+      function idle(j) {
+        var s = j.steps || {};
+        return j !== latest && (!s.verify1 || s.verify1 === '대기' || s.verify1 === '검증 제외') && s.review !== '진행 중' && s.tc !== '진행 중'
+          && !(j.request && j.request.at) && !j.needAck && !j.needVerdict && !j.extra;
+      }
+      var hidden = g.filter(idle), open = !!openGroups[k];
+      g.forEach(function (j) { j._older = j !== latest; j._folded = false; });
+      g.filter(function (j) { return !idle(j); }).forEach(function (j) { ordered.push(j); });
+      if (hidden.length) {
+        ordered.push({ _toggle: true, key: k, n: hidden.length, open: open, skipN: hidden.filter(function (j) { return j.skipSuggest; }).length });
+        if (open) hidden.forEach(function (j) { j._folded = true; ordered.push(j); });
+      }
+    });
+    if (order.length < jobs.length) note.insertBefore(document.createTextNode(' (Jira 일감 ' + order.length + '개)'), note.firstChild ? note.firstChild.nextSibling : null);
+    ordered.forEach(function (j) {
+      if (j._toggle) {
+        var tr = t.insertRow(), tc0 = tr.insertCell(); tc0.colSpan = 9;
+        tc0.style.cssText = 'padding:2px 8px 6px 28px;border-bottom:1px solid #ece6da;font-size:12px;color:#8a8172';
+        var ta = document.createElement('a'); ta.href = '#'; ta.style.color = '#6b6558';
+        ta.textContent = '└ ' + j.key + ' 의 앞 커밋 ' + j.n + '개 ' + (j.open ? '접기' : '펼치기') + ' (검증 시작 전' + (j.skipN ? ', ' + j.skipN + '개는 장비 시험 불필요로 보임' : '') + ')';
+        ta.onclick = function (ev) { ev.preventDefault(); openGroups[j.key] = !j.open; renderJobs(lastJobs); };
+        tc0.appendChild(ta); return;
+      }
       var r = t.insertRow(), s = j.steps || {};
+      if (j._folded) r.style.background = '#faf7f0';
       function td(node) { var c = r.insertCell(); c.style.cssText = 'padding:6px 8px;border-bottom:1px solid #ece6da;vertical-align:top'; if (typeof node === 'string') c.textContent = node; else c.appendChild(node); return c; }
       if (j.done) r.style.opacity = '0.55';
       if (j.issueKey) {
         var a = document.createElement('a'); a.textContent = j.issueKey; a.href = 'https://d-teg.atlassian.net/browse/' + encodeURIComponent(j.issueKey); a.target = '_blank'; a.rel = 'noopener';
         var c0 = td(a); c0.style.whiteSpace = 'nowrap';
+        if (j._older) { c0.insertBefore(document.createTextNode('└ '), a); a.style.color = '#8a8172'; c0.title = '이 일감의 앞 커밋입니다. 같은 일감의 더 뒤 커밋이 위에 있습니다.'; }
         if (j.jiraStatus) { var js = document.createElement('span'); js.textContent = ' ' + j.jiraStatus; js.style.color = '#8a8172'; c0.appendChild(js); }
       }
       else td('일감 없음');
