@@ -384,6 +384,31 @@ def sync_back(base, local, job_path, jid, step):
     return True
 
 
+LOG_MAX = 200 * 1024 * 1024
+
+
+def sync_logs(base, local, jid):
+    """검증1 이 로컬 work\\<일감>\\logs\\ 에 둔 근거 로그를 원본 검토함의 같은 위치로 옮긴다(2026-12-24).
+    검증2 가 다른 PC 에서 돌 때 그 PC 가 로그를 읽을 수 있게 하기 위해서다. 200MB 넘는 파일은 옮기지 않고 알린다."""
+    src = os.path.join(local, "work", jid, "logs")
+    n = 0
+    for root, _dirs, names in os.walk(src):
+        for name in names:
+            p = os.path.join(root, name)
+            rel = os.path.relpath(p, src)
+            try:
+                if os.path.getsize(p) > LOG_MAX:
+                    print("근거 로그가 200MB 를 넘어 옮기지 않음: %s (%d MB)" % (rel, os.path.getsize(p) // 1048576))
+                    continue
+                copy_file(p, os.path.join(base, "work", jid, "logs", rel))
+                n += 1
+            except OSError as e:
+                print("근거 로그를 옮기지 못함: %s (%s)" % (rel, type(e).__name__))
+    if n:
+        print("근거 로그 %d개를 검토함으로 옮김: work\\%s\\logs" % (n, jid))
+    return n
+
+
 def strip_for_extra(local, jid, device):
     """둘째 장비용 로컬 복사본에서 본 장비의 검증 결과를 걷어 낸다. 걷어 내지 않으면 이미 끝난 일감으로 보인다."""
     path = os.path.join(local, "queue", jid + ".json")
@@ -398,6 +423,7 @@ def strip_for_extra(local, jid, device):
     for name in os.listdir(work):
         if name.startswith(("verify1.", "verify2.")):
             os.remove(os.path.join(work, name))
+    shutil.rmtree(os.path.join(work, "logs"), ignore_errors=True)
 
 
 def sync_back_extra(base, local, job_path, jid, device):
@@ -421,7 +447,8 @@ def sync_back_extra(base, local, job_path, jid, device):
 
 
 PIN_FILES = ("verify_report.py", "verify1_prompt.md", "verify2_prompt.md",
-             "bench_fw_method.md", "bench_harness_method.md", "rack_capabilities.md")
+             "bench_fw_method.md", "bench_harness_method.md", "rack_capabilities.md",
+             "rack_harness_method.md", "rack_fw_method.md")
 
 
 def sha256(path):
@@ -699,6 +726,8 @@ def main():
         update_request(job_path, slot, state="멈춤", why="지시문 파일이 없음: tools\\%s_prompt.md" % step, endedAt=now_iso())
         return 1
     prompt += "\n\n===== 이번 실행 =====\n대상 작업: %s\n실행자 이름(by): %s\n검토함 폴더: %s\n" % (job["id"], by, local)
+    if step == "verify1":
+        prompt += "원본 검토함 폴더: %s (결과에 적는 근거 로그 경로의 기준일 뿐이다. 여기에 직접 쓰거나 여기서 읽지 않는다)\n" % base
     if device:
         prompt += ("대상 장비: %s (bench 의 duts.yaml 이름. 검증1 은 이 장비 하나로만 한다. 다른 장비는 건드리지 않는다. "
                    "결과의 fw 에는 이 장비에서 읽은 버전을, summary 첫머리에 장비 이름을 적는다)\n" % device)
@@ -723,7 +752,8 @@ def main():
         import claude_auth
         p = subprocess.run([exe] + [str(a) for a in extra], input=prompt.encode("utf-8"),
                            capture_output=True, cwd=cwd, timeout=int(conf["timeoutMin"].get(step, 360)) * 60,
-                           env=claude_auth.env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                           env=dict(claude_auth.env(), PYTHONIOENCODING="utf-8"),
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         code = p.returncode
         out = p.stdout.decode("utf-8", "replace") + ("\n[stderr]\n" + p.stderr.decode("utf-8", "replace") if p.stderr else "")
     except subprocess.TimeoutExpired as e:
@@ -744,6 +774,8 @@ def main():
     try:
         synced = (sync_back_extra(base, local, job_path, job["id"], device) if slot == EXTRA
                   else sync_back(base, local, job_path, job["id"], step))
+        if synced and step == "verify1":
+            sync_logs(base, local, job["id"])
     except Exception as e:
         synced = False
         tail = "결과를 검토함으로 되돌리지 못함 (%s). 로컬 복사본: %s" % (type(e).__name__, local)
