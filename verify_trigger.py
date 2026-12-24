@@ -386,6 +386,9 @@ def sync_back(base, local, job_path, jid, step):
 
 LOG_MAX = 200 * 1024 * 1024
 LOGIN_REFRESH_S = 6 * 3600
+# claude 가 내는 경고는 "A 와 B 사이에 끝난다"이고 `claude auth status` 의 loginExpiresAt 은 늦은 쪽(B)이다.
+# 랙 PC 실측(2026-12-24): 경고 12/28~12/31, loginExpiresAt 12/31. 이른 쪽은 3일 앞이었다. 한 건으로 잡은 값이다.
+LOGIN_EARLY_DAYS = 3
 
 
 def login_state(base, exe, force=False):
@@ -414,11 +417,28 @@ def login_state(base, exe, force=False):
                 end = datetime.fromisoformat(str(st["expiresAt"]).replace("Z", "+00:00"))
                 st["expired"] = end <= datetime.now(end.tzinfo)
                 st["expiresAt"] = end.astimezone(KST).replace(microsecond=0).isoformat()
+                st["earliest"] = (end - timedelta(days=LOGIN_EARLY_DAYS)).astimezone(KST).replace(microsecond=0).isoformat()
         write_json_atomic(path, st)
         return st
     except Exception as e:
         print("Claude 로그인 상태를 확인하지 못함(검증은 막지 않음): %s" % type(e).__name__)
         return None
+
+
+def login_hint(st):
+    """Claude 가 결과 없이 끝났을 때, 로그인이 끝나는 기간 안이면 사유 앞에 붙일 우리말 한 줄. 아니면 ''.
+    이른 쪽 날짜부터는 loginExpiresAt 전이라도 끊길 수 있어서, 사전 확인은 통과하고 여기로 온다."""
+    try:
+        if not st or st.get("token") != "없음" or not st.get("earliest"):
+            return ""
+        early = datetime.fromisoformat(st["earliest"])
+        if datetime.now(early.tzinfo) < early:
+            return ""
+        return ("이 PC(%s)의 Claude 로그인이 끝나는 기간입니다(빠르면 %s, 늦어도 %s). 로그인이 끊겨서 멈췄을 수 있습니다. "
+                "그 PC 에서 claude auth login 을 하거나 setup-token 토큰을 환경변수에 넣어 주세요. Claude 출력: "
+                % (st.get("host"), st["earliest"][:10], str(st.get("expiresAt"))[:10]))
+    except Exception:
+        return ""
 
 
 def login_block(st):
@@ -649,7 +669,7 @@ def main():
         elif ls.get("token") != "없음":
             print("Claude 로그인: 토큰으로 실행(%s). 저장된 로그인의 만료일은 보지 않음" % ls.get("token"))
         else:
-            print("Claude 로그인: %s, 만료 %s%s" % ("있음" if ls.get("loggedIn") else "없음", ls.get("expiresAt") or "모름",
+            print("Claude 로그인: %s, 만료 %s (빠르면 %s 부터 끊길 수 있음)%s" % ("있음" if ls.get("loggedIn") else "없음", ls.get("expiresAt") or "모름", str(ls.get("earliest") or "모름")[:10],
                                                 " — 이미 끝남. 검증을 시작하지 못한다" if ls.get("expired") else ""))
         pf = conf.get("preflight") or {}
         print("사전 점검 명령이 있는 장비: %s" % (", ".join(sorted(pf)) or "없음"))
@@ -848,7 +868,7 @@ def main():
     if slot == EXTRA:
         st = "끝남" if synced else "멈춤"
         update_request(job_path, slot, endedAt=now_iso(), exitCode=code, log=log_path, state=st,
-                       why="" if synced else (tail or "출력 없이 끝남"))
+                       why="" if synced else (login_hint(login_state(base, exe)) + (tail or "출력 없이 끝남")))
         print("검증1(둘째 장비 %s) %s -> %s" % (device, job["id"], st))
         return 0 if synced else 1
     job = load_json(job_path)
@@ -863,7 +883,7 @@ def main():
         # 결과가 기록되지 않았다. 끝난 것으로 치지 않고, 왜 멈췄는지 현황판에 보이게 한다.
         if steps.get(step) == "진행 중":
             steps[step] = "대기"
-        req.update(state="멈춤", why=tail or "출력 없이 끝남")
+        req.update(state="멈춤", why=login_hint(login_state(base, exe)) + (tail or "출력 없이 끝남"))
     job["verifyRequest"] = req
     write_json_atomic(job_path, job)
     print("%s %s -> %s" % (LABEL[step], job["id"], req["state"]))

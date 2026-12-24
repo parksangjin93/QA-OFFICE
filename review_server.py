@@ -1533,18 +1533,26 @@ def claude_logins():
         row = {"host": d.get("host"), "at": d.get("at"), "token": d.get("token") != "없음", "expiresAt": d.get("expiresAt"),
                "loggedIn": d.get("loggedIn"), "daysLeft": None, "warn": ""}
         if not row["token"]:
+            # loginExpiresAt 은 "끝나는 기간"의 늦은 쪽이다. 이른 쪽(실행기가 적은 earliest, 없으면 3일 앞)부터 끊길 수 있다.
+            end = early = None
             try:
                 end = datetime.fromisoformat(str(d.get("expiresAt")))
-                left = (end - datetime.now(end.tzinfo)).total_seconds() / 86400
+                early = datetime.fromisoformat(str(d.get("earliest"))) if d.get("earliest") else end - timedelta(days=3)
+                left = (early - datetime.now(early.tzinfo)).total_seconds() / 86400
                 row["daysLeft"] = int(left) if left >= 0 else -1
+                row["earliest"] = early.isoformat()
             except (ValueError, TypeError):
-                pass
+                end = early = None
             if d.get("loggedIn") is False:
                 row["warn"] = "Claude 로그인 없음. 이 PC 에서는 검증이 시작하지 못함"
-            elif row["daysLeft"] is not None and row["daysLeft"] < 0:
+            elif end and datetime.now(end.tzinfo) >= end:
                 row["warn"] = "Claude 로그인이 %s 에 끝남. 이 PC 에서는 검증이 시작하지 못함" % str(d.get("expiresAt"))[:10]
-            elif row["daysLeft"] is not None and row["daysLeft"] <= LOGIN_WARN_DAYS:
-                row["warn"] = "Claude 로그인이 %d일 뒤(%s) 끝남. 그 뒤에는 이 PC 에서 검증이 시작하지 못함" % (row["daysLeft"], str(d.get("expiresAt"))[:10])
+            elif early and row["daysLeft"] < 0:
+                row["warn"] = "Claude 로그인이 끝나는 기간에 들어섬(%s 부터, 늦어도 %s). 언제든 이 PC 에서 검증이 시작하지 못할 수 있음" % (
+                    early.isoformat()[:10], str(d.get("expiresAt"))[:10])
+            elif early and row["daysLeft"] <= LOGIN_WARN_DAYS:
+                row["warn"] = "Claude 로그인이 빠르면 %d일 뒤(%s), 늦어도 %s 에 끝남. 그 뒤에는 이 PC 에서 검증이 시작하지 못함" % (
+                    row["daysLeft"], early.isoformat()[:10], str(d.get("expiresAt"))[:10])
         rows.append(row)
     return rows
 
