@@ -199,7 +199,7 @@
 | 재부팅 (명령) | 할 수 있음 | 실행기 `reboot` (회사 PC 와 같음) | 2026-12-29 #4 에서 `adb reboot` 뒤 약 1분 30초 안에 adb 와 `System turned on by ACC ON` 확인. 실행기 스텝으로는 랙에서 아직 안 돌림 |
 | 재부팅 (전원 차단 후 재인가) | 할 수 없음 | - | B+ 를 끊을 수단이 없다. ACC 릴레이를 끊어도 꺼지지 않는다(아래 줄) |
 | 콜드부트 | 할 수 없음 | - | 위와 같음 |
-| ACC OFF 상태 만들기 (전원 유지, Guard 진입과 복귀) | 확인 안 됨 (수단은 있음) | ACC 릴레이를 끊으면 된다. 2026-12-29 실측(8초 차단, 랙 세션이 직접 릴레이 조작): 1~4초 뒤 `(MICOM) ACC Remove` → `Now, Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Now, Guard mode -> Active mode`. 재부팅 없음, adb 유지 | **실행기에 "ACC 만 끄고 기다리지 않는" 스텝이 없다.** `acc_cycle` 은 ACC 를 넣은 뒤 부팅 완료 줄을 기다리는데 랙에서는 재부팅이 없어서 시간 초과로 끝난다 → 실행기에 스텝이 생기기 전에는 미실행. `psu` 스텝은 랙 장비에서 거부된다 |
+| ACC OFF 상태 만들기 (전원 유지, Guard 진입과 복귀) | 확인 안 됨 (수단은 있음) | ACC 릴레이를 끊으면 된다. 2026-12-29 실측(8초 차단, 랙 세션이 직접 릴레이 조작): 1~4초 뒤 `(MICOM) ACC Remove` → `Now, Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Now, Guard mode -> Active mode`. 재부팅 없음, adb 유지 | 실행기 `acc_off`(끊고 기다리지 않음) → `wait`/`absent` → `acc_on`(2026-12-29 추가, 랙 장비 전용, spec 맨 위에 `"allow_acc": true`). TC 가 끝나면 실패해도 실행기가 ACC 를 다시 넣고 되읽어 확인한다. **실행기 스텝으로는 랙 실제 장비에서 아직 안 돌렸다** → 처음 쓰는 TC 는 syslog.log 로 직접 확인한다. `acc_cycle` 과 `psu` 스텝은 랙 장비에서 거부된다 |
 | Guard 에서 오래 두기 (600초 뒤 동작, Low Power) | 해 본 적 없음 | - | 8초 차단만 해 봄 |
 | 부팅 로그 수집 | 할 수 있음 | 기기 syslog 를 adb 로 따라 읽음 (회사 PC 와 같음) | syslogd 가 뜬 뒤부터만. 부트로더·초기 커널 로그는 UART 에 있으나 실행기가 읽지 않는다 |
 | 실행 중 로그 수집 | 할 수 있음 | 회사 PC 와 같음 (`wait` / `absent`) | - |

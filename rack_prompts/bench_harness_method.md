@@ -141,6 +141,7 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
   | `reboot` | adb 셸에서 sync 후 reboot. 새 부팅의 `(LogWriter:<pid>) BOOT` 까지 기다린다(약 40초) |
   | `setting` 의 `add` | `{"do": "setting", "set": {"새키": "값"}, "add": {"새키": "기존 키"}}`: 파일에 없는 키를 기존 키의 다음 줄에 넣는다(있으면 값만 바꾼다). 이번 일감의 diff 가 새로 읽는 키에만 쓴다. 기준이 되는 기존 키는 diff 에서 새 키 바로 앞 줄의 키로 하고, 그 키가 setting.ini 에 정확히 1개 있어야 한다. `add` 가 없으면 지금처럼 있는 키만 바꾼다 |
   | `acc_cycle` | 릴레이 COM11 CH1 을 `off_s` 초 끊었다 넣는다. spec 맨 위에 `"allow_acc": true` 가 있어야 한다 |
+  | `acc_off` / `acc_on` | 랙 장비(rack_xvd302_xt, rack_xvd302_vz) 전용(2026-12-29). ACC 만 끊고 기다리지 않는다 / 다시 넣는다. 회사 PC 장비에서는 실행기가 거부한다. 쓰는 법은 rack_harness_method.md 의 "XVD-302 랙 장비" 절 |
   | `wait` | 마지막 재부팅(없으면 TC 시작) 뒤의 로그에 정규식이 나올 때까지 기다린다 |
   | `absent` | 마지막 재부팅(없으면 TC 시작) 뒤 지금까지의 로그에 정규식이 없어야 한다. 관찰 시간이 필요하면 앞에 `sleep` 을 둔다 |
   | `shell` | adb 셸 명령. 출력을 남기고, `expect` 가 있으면 출력에 있어야 한다 |
@@ -149,7 +150,7 @@ IX3000 은 랙에 없는 장비라 이 부분은 회사 PC 에서 만들었다. 
   | `push_pull` | PC 에서 만든 `size_mib`(1~64) MiB 파일을 `remote_dir`(`/tmp`, `/data/local/tmp`, `/mnt/mmc0` 중 하나)로 올렸다 받아 해시를 대조한다. 걸린 시간을 `push_s`, `pull_s` 로 적는다. `max_push_s`, `max_pull_s` 를 주면 넘을 때 실패다. 올린 파일은 끝나면 지운다. 이전 버전과의 속도 비교처럼 기준값이 자료에 없는 판정은 하지 않고 측정값만 적는다 |
   | `psu` | 전원공급기 전압을 `volts`(9.0~16.0)로 바꾸고 설정값·측정값을 되읽는다. spec 맨 위에 `"allow_psu": true` 가 있어야 한다. 출력 ON/OFF 와 전류 제한은 못 바꾼다. `{"do": "psu", "restore": true}` 는 TC 중간에 처음 전압으로 되돌린다. TC 가 끝나면(실패해도) 실행기가 처음 전압으로 되돌리고, 꺼졌던 장비의 adb 가 다시 붙을 때까지 240초 기다린다. events.jsonl 에 `before`/`after`(설정 V, 측정 V, 전류 A)가 남는다 |
 
-- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle`·`psu` 가 안 되면 "미실행", `wait`·`absent`·`shell`·`tmpfile`·`ishell`·`push_pull` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
+- 스텝이 실패하면 그 TC 는 거기서 멈춘다. `setting`·`reboot`·`acc_cycle`·`acc_off`·`acc_on`·`psu` 가 안 되면 "미실행", `wait`·`absent`·`shell`·`tmpfile`·`ishell`·`push_pull` 이 안 맞으면 "실패" 로 summary 에 나온다. 최종 판정은 summary 가 아니라 syslog.log 를 직접 읽어서 한다.
 - 실행 폴더: `C:\qa-bench\log\<XVD302_XT|XVD302_VZ>\<시각>\`
   - `syslog.log`: 수집한 기기 syslog. **근거의 줄 번호는 이 파일의 줄 번호**다. `#### ` 로 시작하는 줄은 실행기가 넣은 표시(TC 시작·끝, reboot 보냄, 로그 파일 바뀜, 셸 명령과 출력)다.
   - `events.jsonl`: 스텝마다 한 줄(결과, 맞은 줄 번호, 셸 출력, 설정 백업·원복 md5).

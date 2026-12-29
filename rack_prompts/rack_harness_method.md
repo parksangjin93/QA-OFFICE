@@ -268,9 +268,14 @@ python xvd_run.py run       <장비> C:\fw674\specs\<일감 번호>_<장비 이�
 ### 랙에서 다른 점
 
 - **`psu` 스텝은 쓰지 않는다.** 실행기가 거부하고 그 TC 는 "미실행"이 된다. 전압, OBD Pro 가 조건인 TC 는 처음부터 "미실행"으로 적고 이유에 "랙은 전원이 6대 공통이고 전압을 바꿀 수단이 없음. 회사 PC 장비로 돌려야 함"을 쓴다.
-- **`acc_cycle` 스텝은 쓰지 않는다.** 랙에서는 ACC 를 끊어도 꺼지지 않고 Guard 로 간다(2026-12-29 실측: 8초 차단 → `ACC Remove` → `Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Guard mode -> Active mode`, 재부팅 없음). `acc_cycle` 은 부팅 완료 줄을 기다리므로 시간 초과로 끝난다. 전원 차단 재부팅이 조건인 TC 는 "미실행"으로 적고 이유에 "랙은 B+ 를 끊을 수 없음"을 쓴다.
-- **ACC OFF(Guard 진입·복귀)가 조건인 TC 도 지금은 "미실행"이다.** 릴레이로 만들 수는 있지만 실행기에 그 스텝이 없다. 릴레이를 실행기 밖에서 직접 조작하지 않는다(`pdu_set` 을 직접 부르지 않는다).
-- spec 맨 위에 `"allow_acc": true`, `"allow_psu": true` 를 넣지 않는다.
+- **`acc_cycle` 스텝은 쓰지 않는다.** 랙에서는 ACC 를 끊어도 꺼지지 않고 Guard 로 간다(2026-12-29 실측: 8초 차단 → `ACC Remove` → `Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Guard mode -> Active mode`, 재부팅 없음). `acc_cycle` 은 부팅 완료 줄을 기다리므로 랙 장비에서는 실행기가 거부하고 그 TC 는 "미실행"이 된다. 전원 차단 재부팅이 조건인 TC 는 "미실행"으로 적고 이유에 "랙은 B+ 를 끊을 수 없음"을 쓴다.
+- **ACC OFF(Guard 진입·복귀)가 조건인 TC 는 `acc_off`, `acc_on` 스텝으로 한다(2026-12-29 실행기에 추가. 랙 장비 전용).** `{"do": "acc_off"}` 는 그 장비의 ACC 채널만 끊고 기다리지 않는다. `{"do": "acc_on"}` 은 다시 넣는다. 그 사이에 `wait`·`absent`·`sleep`·`shell` 로 본다. `acc_off` 뒤의 `wait`·`absent` 는 ACC 를 끊은 시점부터의 줄을 본다.
+  - spec 맨 위에 `"allow_acc": true` 가 있어야 한다. 이 스텝을 쓰는 TC 가 있는 spec 에만 넣는다.
+  - `acc_on` 을 빼먹거나 TC 가 중간에 실패해도 실행기가 TC 끝에서 ACC 를 다시 넣고 릴레이 상태를 되읽어 확인한다. summary 의 `원복:` 줄에 "ACC 다시 넣음(n초 끊겨 있었음)"이 남는다. "ACC 원복 실패"가 나오면 남은 TC 를 돌리지 않고 끝난다. 그때는 멈추고 그 줄을 그대로 적는다(릴레이를 직접 켜지 않는다).
+  - **랙의 실제 장비로는 아직 한 번도 안 돌렸다.** 처음 쓰는 TC 는 syslog.log 에서 `ACC Remove` → `Active mode -> Guard mode`, `ACC Detect!!` → `Guard mode -> Active mode` 줄과 실행기 표시 줄(`#### ACC OFF`, `#### ACC ON`)의 순서를 직접 확인한다.
+  - ACC 를 끊어 두는 시간은 TC 에 필요한 만큼만 한다. `GUARD_MODE_TIMEOUT`(600초)을 넘겨 두는 것은 해 본 적이 없다.
+  - 릴레이를 실행기 밖에서 직접 조작하지 않는다(`pdu_set` 을 직접 부르지 않는다).
+- spec 맨 위에 `"allow_psu": true` 를 넣지 않는다. `"allow_acc": true` 는 `acc_off` 를 쓰는 spec 에만 넣는다.
 - 재부팅은 `reboot` 스텝만 쓴다.
 - LTE 가 필요한 TC 는 "미실행"이다(SIM 없음).
 - 로그 문구(`(LogWriter:<pid>) BOOT`, `FW_VERSION XVD-302_<버전>`)와 설정 파일 위치(`/mnt/user0/config/setting.ini`, SD 사본 `/mnt/mmc0/config/setting.ini`)는 회사 PC 장비와 같다. 랙 장비의 호스트 이름은 `xvd302` 다.
