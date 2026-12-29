@@ -819,6 +819,19 @@ def _job_lock(jid):
 AUTO_FLOW_EVERY = 60
 
 
+_AUTO_HEAD = {}
+
+
+def _auto_head(job):
+    """이 일감 브랜치의 최신 커밋(5분 동안 기억). 못 읽으면 ''."""
+    b = str(job.get("branch") or "")
+    c = _AUTO_HEAD.get(b)
+    if not c or time.time() - c[0] > 300:
+        c = (time.time(), _branch_head(str(job.get("project") or ""), b))
+        _AUTO_HEAD[b] = c
+    return c[1]
+
+
 def _auto_conf():
     try:
         m = json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("auto_flow") or {}
@@ -909,9 +922,27 @@ def auto_flow_tick(dry=False, conf=None):
             if act(jid, "verify1", "검증1 요청 (%s)" % dev,
                    lambda jid=jid, dev=dev: act_verify_request({"job": jid, "step": "verify1", "device": dev}), verify1At=now_iso()):
                 busy.add(dev)
-        elif ready is False and a.get("build") and not building and not af.get("buildAt") and not af.get("buildNote"):
-            if act(jid, "build", "빌드 시작 (%s)" % job.get("branch"), lambda jid=jid: act_build_request({"job": jid}), buildAt=now_iso()):
-                building = True
+        elif ready is False:
+            head = _auto_head(job)
+            is_head = bool(head) and head == job.get("sha")
+            if is_head and a.get("build") and not af.get("buildAt") and not af.get("buildNote"):
+                if not building and act(jid, "build", "빌드 시작 (%s)" % job.get("branch"),
+                                        lambda jid=jid: act_build_request({"job": jid}), buildAt=now_iso()):
+                    building = True
+                continue                                            # 최신 커밋은 제 빌드를 기다린다
+            st = _build_state(str(job.get("branch") or ""))
+            if is_head and st and st.get("running") and st.get("job") == jid:
+                continue                                            # 이 일감의 빌드가 도는 중
+            # 뒤 빌드로 검증(사용자 2026-12-29): 제 이미지를 만들 길이 없는 일감(브랜치 최신 커밋이 아님, 또는 빌드가 끝났는데 이미지가 없음)은
+            # 이 커밋을 포함하는 같은 브랜치의 가장 최근 빌드로 돌린다. 현황판에서 사람이 누를 때와 같은 길이다.
+            if not a.get("altBuild") or not head or dev in busy or _verify1_scope(jid) == 0:
+                continue
+            alt = None if job.get("fwSha") else _xvd_alt_build(job)
+            if not alt and not job.get("fwSha"):
+                continue                                            # 찾는 중이거나 이 커밋을 포함한 빌드가 아직 없다
+            if act(jid, "verify1", "검증1 요청 (%s, 뒤 빌드 %s)" % (dev, (alt or {}).get("sha6") or str(job.get("fwSha"))[:6]),
+                   lambda jid=jid, dev=dev: act_verify_request({"job": jid, "step": "verify1", "device": dev}), verify1At=now_iso()):
+                busy.add(dev)
     return out
 
 
