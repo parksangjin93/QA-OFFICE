@@ -443,6 +443,29 @@ def fw_version(product, name):
     return stem
 
 
+_NOTE_BRANCH = {}
+
+
+def note_branch(image_path):
+    """머지 빌드 이미지 옆 릴리즈 노트(<이름>_release_note.html|md)의 "브랜치" 값. 노트가 없거나 못 읽으면 ""."""
+    if image_path in _NOTE_BRANCH:
+        return _NOTE_BRANCH[image_path]
+    found = ""
+    stem = os.path.splitext(image_path)[0]
+    for ext in ("_release_note.html", "_release_note.md"):
+        try:
+            with open(stem + ext, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        text = re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<style.*?</style>", " ", text))
+        m = re.search(r"브랜치[\s|:*`]*([A-Za-z0-9_.\-]+)", text)
+        found = m.group(1) if m else ""
+        break
+    _NOTE_BRANCH[image_path] = found
+    return found
+
+
 def before_candidates(job, device=None):
     """이 일감의 커밋 시각보다 먼저 만들어진 같은 제품·같은 계열 빌드 전부. 찾기만 한다.
     커밋보다 먼저 끝난 빌드라 이 커밋은 들어 있지 않다. XVM508 도 넣는다(내려 올리지는 못해도 장비에 있던 빌드인지 가리는 데 쓴다)."""
@@ -455,9 +478,15 @@ def before_candidates(job, device=None):
     want_x = {"xvd302_xt": False, "xvd302_vz": True}.get(str(device or "").lower())
     out = []
 
-    def add(product, path, t, src, size=None):
+    my_branch = str(job.get("branch") or "")
+
+    def add(product, path, t, src, size=None, branch=""):
         name = os.path.basename(path)
         if any(m in name.lower() for m in mine) or not t < when:
+            return
+        # 다른 브랜치의 머지 빌드는 수정 전 FW 로 쓰지 않는다(2026-12-29). 한 폴더에 여러 브랜치 빌드가 섞여 있다
+        # (crx_1.3.x / crx_1.4.x, ithaca_1.0.x / ithaca_2.0.x). 브랜치를 모르는 빌드는 예전대로 둔다.
+        if branch and my_branch and branch != my_branch:
             return
         out.append({"product": product, "version": fw_version(product, name), "file": path, "t": t,
                     "sizeMB": round((os.path.getsize(path) if size is None else size) / 1048576),
@@ -507,7 +536,8 @@ def before_candidates(job, device=None):
             for e in entries:
                 if e.name.lower().endswith(".img") and e.name.upper().startswith(product.upper() + "_"):
                     st = e.stat()
-                    add(product, e.path, datetime.fromtimestamp(st.st_mtime, KST), os.path.basename(folder), st.st_size)
+                    add(product, e.path, datetime.fromtimestamp(st.st_mtime, KST), os.path.basename(folder), st.st_size,
+                        note_branch(e.path) if root else "")
     # 태그 빌드 제품(XVM508): 받은 폴더는 7일 지나면 비워지므로, 본 적 있는 빌드의 이름·시각을 적어 둔 목록도 본다(이미지는 없다)
     for product in products:
         if product not in TAG_BUILD_PRODUCTS:
@@ -543,7 +573,8 @@ def before_candidates(job, device=None):
             elif not _device_product(device, product):
                 continue
             if not any(o["product"] == product and o["version"] == fw_version(product, name) for o in out):
-                add(product, os.path.join(folder, name), t if t.tzinfo else t.replace(tzinfo=KST), "보관: " + str(meta.get("from") or ""))
+                add(product, os.path.join(folder, name), t if t.tzinfo else t.replace(tzinfo=KST), "보관: " + str(meta.get("from") or ""),
+                    branch=str(meta.get("branch") or ""))
     return out
 
 
