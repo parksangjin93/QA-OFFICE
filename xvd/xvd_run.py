@@ -203,20 +203,27 @@ class Collector(threading.Thread):
         if new != self.cur:
             # 재부팅으로 파일이 바뀜. 앞 파일의 나머지를 gz 보관본에서 이어 읽는다.
             base = self.cur.rsplit("/", 1)[1]
-            got = b""
+            got, total = b"", None      # total: 보관본을 푼 크기. None 이면 보관본을 못 찾은 것
             for _ in range(4):          # 보관본(gz)은 부팅 뒤 조금 있다가 생긴다
                 for gz in (f"/mnt/user0/syslog/{base}.gz", f"/mnt/user0/syslog/{base}_crashed.gz"):
+                    n = self.adb.sh(f"zcat {gz} 2>/dev/null | wc -c", 60)[1].strip()
+                    if n.isdigit() and int(n) > 0:
+                        total = max(total or 0, int(n))
                     d = self.adb.raw(f"zcat {gz} 2>/dev/null | tail -c +{self.off + 1}", 60)
                     if len(d) > len(got):
                         got = d
-                if got:
+                if got or total is not None:
                     break
                 time.sleep(3)
             self._feed(got)
             if self._part:
                 self._emit([self._part.decode("utf-8", "replace")])
                 self._part = b""
-            self.mark(f"로그 파일 바뀜: {self.cur} -> {new}" + ("" if got else " (앞 파일의 나머지를 보관본에서 읽지 못함)"))
+            # 보관본은 있는데 이어 읽을 것이 없으면 앞 파일을 끝까지 이미 읽은 것이다(빠진 줄 없음). 2026-12-29 랙 #4 에서
+            # adb reboot 직전에 더 찍힌 줄이 없던 두 번이 "읽지 못함"으로 잘못 나왔다. 보관본을 못 찾은 경우만 그렇게 적는다.
+            why = "" if got else (" (앞 파일은 끝까지 이미 읽음. 보관본 %d 바이트, 읽은 곳 %d)" % (total, self.off) if total is not None
+                                  else " (앞 파일의 나머지를 보관본에서 읽지 못함: 보관본을 찾지 못함)")
+            self.mark(f"로그 파일 바뀜: {self.cur} -> {new}" + why)
             self.cur, self.off = new, 0
         size = self._size(self.cur)
         if size is None:
