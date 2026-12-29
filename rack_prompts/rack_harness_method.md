@@ -231,7 +231,7 @@ python evid.py <실행 폴더> <TC_ID> --show "<찾을 정규식>" --absent "<�
 
 랙 XVD 검증1 은 랙의 xvd302-harness 가 아니라 **회사 PC 와 같은 실행기(xvd_run.py)** 로 돌린다. 스텝 종류, spec 형식, 실행 폴더의 파일, 근거 적는 법은 bench_harness_method.md 의 "XVD-302 실행기" 절과 "가짜 WebSocket 서버" 절과 같다. **그 두 절만** 읽고, 아래에 적은 것은 아래를 따른다. bench_harness_method.md 의 다른 장(폴더, 콘솔과 전원, CRX·IX3000)은 따르지 않는다.
 
-랙에서는 2026-12-29 에 `preflight` 와 `state` 만 돌려 봤다. `run` 은 아직 한 번도 안 돌렸다. 처음 쓰는 스텝은 summary 만 믿지 말고 syslog.log 로 직접 확인한다.
+랙에서는 2026-12-29 에 점검용 spec(TC 8개)을 두 대에서 돌려 봤다. `shell`, `acc_off`/`acc_on`, `reboot`, `setting`, `tmpfile`, `ishell`, `push_pull` 은 두 대 모두 통과했고, `fake_ws` 는 #4 에서만 통과했다(#5 는 재부팅 뒤 adb 가 끊겨 확인 못 함). 일감의 TC 로 돌린 적은 아직 없다. 처음 쓰는 스텝은 summary 만 믿지 말고 syslog.log 로 직접 확인한다.
 
 ### 장비
 
@@ -272,7 +272,7 @@ python xvd_run.py run       <장비> C:\fw674\specs\<일감 번호>_<장비 이�
 - **ACC OFF(Guard 진입·복귀)가 조건인 TC 는 `acc_off`, `acc_on` 스텝으로 한다(2026-12-29 실행기에 추가. 랙 장비 전용).** `{"do": "acc_off"}` 는 그 장비의 ACC 채널만 끊고 기다리지 않는다. `{"do": "acc_on"}` 은 다시 넣는다. 그 사이에 `wait`·`absent`·`sleep`·`shell` 로 본다. `acc_off` 뒤의 `wait`·`absent` 는 ACC 를 끊은 시점부터의 줄을 본다.
   - spec 맨 위에 `"allow_acc": true` 가 있어야 한다. 이 스텝을 쓰는 TC 가 있는 spec 에만 넣는다.
   - `acc_on` 을 빼먹거나 TC 가 중간에 실패해도 실행기가 TC 끝에서 ACC 를 다시 넣고 릴레이 상태를 되읽어 확인한다. summary 의 `원복:` 줄에 "ACC 다시 넣음(n초 끊겨 있었음)"이 남는다. "ACC 원복 실패"가 나오면 남은 TC 를 돌리지 않고 끝난다. 그때는 멈추고 그 줄을 그대로 적는다(릴레이를 직접 켜지 않는다).
-  - **랙의 실제 장비로는 아직 한 번도 안 돌렸다.** 처음 쓰는 TC 는 syslog.log 에서 `ACC Remove` → `Active mode -> Guard mode`, `ACC Detect!!` → `Guard mode -> Active mode` 줄과 실행기 표시 줄(`#### ACC OFF`, `#### ACC ON`)의 순서를 직접 확인한다.
+  - 2026-12-29 에 두 대에서 확인했다(#4 CH1 63초, #5 CH2 65초 차단): 끊고 약 4초 뒤 `ACC Remove`, 1초 뒤 `Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Guard mode -> Active mode`. 재부팅은 없고 끊긴 동안 `shell` 스텝이 된다. syslog.log 에는 실행기 표시 줄 `#### ACC OFF (CH n, 기다리지 않음)`, `#### ACC ON (CH n, n초 끊겨 있었음): OK` 가 남는다. TC 에서는 이 줄들의 순서를 직접 확인한다.
   - ACC 를 끊어 두는 시간은 TC 에 필요한 만큼만 한다. `GUARD_MODE_TIMEOUT`(600초)을 넘겨 두는 것은 해 본 적이 없다.
   - 릴레이를 실행기 밖에서 직접 조작하지 않는다(`pdu_set` 을 직접 부르지 않는다).
 - spec 맨 위에 `"allow_psu": true` 를 넣지 않는다. `"allow_acc": true` 는 `acc_off` 를 쓰는 spec 에만 넣는다.
@@ -286,6 +286,7 @@ python xvd_run.py run       <장비> C:\fw674\specs\<일감 번호>_<장비 이�
 
 - XVD 정기 하네스는 다른 4대만 쓴다. 잠금은 없다. 하네스가 돌고 있어도 검증1 을 돌린다.
 - **`adb kill-server`, `adb start-server`, `adb reconnect` 를 하지 않는다.** 랙 PC 의 adb 서버 하나를 하네스와 같이 쓴다. 서버를 내리면 돌고 있는 하네스가 끊긴다.
+- **재부팅 직후 adb 만 죽는 일이 있다.** 2026-12-29 #5 에서 `fake_ws` TC 의 재부팅 뒤 부팅 29초에 커널 `UsbFfs-worker: page allocation failure: order:4` 가 찍히고 `read descriptors` 가 반복됐다. 장비는 살아 있는데 adb 가 안 붙고, 설정이 바뀐 채(`setting.ini.bench_bak` 남음, NET_URL 이 가짜 서버 주소) 남았다. 같은 날 #4 는 재배선 중 두 번. 이때 TC 는 "확인 필요"가 되고 실행이 멈춘다.
 - adb 가 끊기면(USB 가 빠진 것일 수 있다) 살리려고 하지 않는다. 멈추고, 멈춤 이유에 장비 이름과 마지막으로 본 로그 줄을 적는다. 사람이 USB 를 다시 꽂아야 한다.
 - PDU 의 다른 채널(CH3~CH8)과 공통 전원은 건드리지 않는다.
 

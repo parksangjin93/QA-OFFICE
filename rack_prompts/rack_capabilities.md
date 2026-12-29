@@ -187,39 +187,39 @@
 | 사람·물체를 카메라 앞에 두기 | 할 수 없음 | - | 사람이 필요 |
 
 ## XVD-302 랙 장비 (rack_xvd302_xt, rack_xvd302_vz)
-- 작성: 랙 PC 세션(rack-A), 2026-12-29 초안. 같은 날 배선을 바꾸고 실측한 것만 "할 수 있음". 실행기(xvd_run.py)는 회사 PC 장비와 같은 파일이다. 랙에서는 `preflight`, `state` 만 돌려 봤고 **`run` 은 아직 한 번도 안 돌렸다**. 아래 표에서 "회사 PC 와 같음"은 회사 PC 장비에서 해 본 근거이고, 랙에서 처음 쓰는 TC 는 syslog.log 로 직접 확인하고 적는다.
+- 작성: 랙 PC 세션(rack-A), 2026-12-29. 같은 날 배선을 바꾸고 실측한 것만 "할 수 있음". 실행기(xvd_run.py)는 회사 PC 장비와 같은 파일이다. 랙에서는 2026-12-29 에 점검용 spec(TC 8개)을 두 대에서 돌려 봤다. 일감의 TC 로 돌린 적은 아직 없다. 아래 표에서 "회사 PC 와 같음"은 회사 PC 장비에서 해 본 근거이고, 랙에서 처음 쓰는 TC 는 syslog.log 로 직접 확인하고 적는다.
 - 장비: rack_xvd302_xt = 랙 #4, adb 0011280, XT 펌웨어. rack_xvd302_vz = 랙 #5, adb 0010506, VZ 펌웨어. **두 대 모두 끝에 X 가 있는 이미지**(XVD-302X)다. 회사 PC 의 xvd302_xt 는 X 없는 이미지라서, XT 일감의 X 전용 TC 는 rack_xvd302_xt 에서, X 없는 이미지 전용 TC 는 xvd302_xt 에서만 볼 수 있다.
 - 전원: B+ 는 랙 XVD 6대 공통이고 끊을 수단이 없다. ACC 는 장비마다 릴레이가 따로다(#4 = PDU CH1 "검증 XT ACC", #5 = PDU CH2 "검증 VZ ACC"). 하네스 장비 4대(#1, #2, #8, #9)와는 릴레이가 갈려 있다.
 - 전원 타입: ACC 선으로 ACC 를 판단한다(회사 PC 장비는 OBDPRO 라 전압으로 판단한다. 랙은 다르다).
-- 설정: 2026-12-29 기준 `DELAYED_GUARD_MODE=0`, `GUARD_MODE_TIMEOUT=600`(회사 PC 벤치와 같은 값. #5 는 아직 86400 이고 바꿀 예정). SIM 없음(로그에 `no sim`).
+- 설정: 2026-12-29 기준 `DELAYED_GUARD_MODE=0`, `GUARD_MODE_TIMEOUT=600`(두 대 모두. 회사 PC 벤치와 같은 값). SIM 없음(로그에 `no sim`).
 - UART: #4 = COM13, #5 = COM11 (CoTerm 이 상시 수집, 랙 `Desktop\CoTerm_test_psj\log\<장비 폴더>\`). 실행기는 쓰지 않는다. 판정 근거로 써 본 적은 없다.
 
 | 동작 | 가능 여부 | 방법 한 줄 | 제약 |
 |---|---|---|---|
-| 재부팅 (명령) | 할 수 있음 | 실행기 `reboot` (회사 PC 와 같음) | 2026-12-29 #4 에서 `adb reboot` 뒤 약 1분 30초 안에 adb 와 `System turned on by ACC ON` 확인. 실행기 스텝으로는 랙에서 아직 안 돌림 |
+| 재부팅 (명령) | 할 수 있음 | 실행기 `reboot` (회사 PC 와 같음) | 2026-12-29 #4 에서 `adb reboot` 뒤 약 1분 30초 안에 adb 와 `System turned on by ACC ON` 확인. 실행기 `reboot` 스텝은 2026-12-29 두 대에서 통과 |
 | 재부팅 (전원 차단 후 재인가) | 할 수 없음 | - | B+ 를 끊을 수단이 없다. ACC 릴레이를 끊어도 꺼지지 않는다(아래 줄) |
 | 콜드부트 | 할 수 없음 | - | 위와 같음 |
-| ACC OFF 상태 만들기 (전원 유지, Guard 진입과 복귀) | 확인 안 됨 (수단은 있음) | ACC 릴레이를 끊으면 된다. 2026-12-29 실측(8초 차단, 랙 세션이 직접 릴레이 조작): 1~4초 뒤 `(MICOM) ACC Remove` → `Now, Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Now, Guard mode -> Active mode`. 재부팅 없음, adb 유지 | 실행기 `acc_off`(끊고 기다리지 않음) → `wait`/`absent` → `acc_on`(2026-12-29 추가, 랙 장비 전용, spec 맨 위에 `"allow_acc": true`). TC 가 끝나면 실패해도 실행기가 ACC 를 다시 넣고 되읽어 확인한다. **실행기 스텝으로는 랙 실제 장비에서 아직 안 돌렸다** → 처음 쓰는 TC 는 syslog.log 로 직접 확인한다. `acc_cycle` 과 `psu` 스텝은 랙 장비에서 거부된다 |
+| ACC OFF 상태 만들기 (전원 유지, Guard 진입과 복귀) | 할 수 있음 | ACC 릴레이를 끊으면 된다. 2026-12-29 실측(8초 차단, 랙 세션이 직접 릴레이 조작): 1~4초 뒤 `(MICOM) ACC Remove` → `Now, Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Now, Guard mode -> Active mode`. 재부팅 없음, adb 유지 | 실행기 `acc_off`(끊고 기다리지 않음) → `wait`/`absent` → `acc_on`(2026-12-29 추가, 랙 장비 전용, spec 맨 위에 `"allow_acc": true`). TC 가 끝나면 실패해도 실행기가 ACC 를 다시 넣고 되읽어 확인한다. 2026-12-29 두 대에서 확인(#4 63초, #5 65초 차단: 끊고 약 4초 뒤 ACC Remove, 1초 뒤 Guard, 넣으면 복귀. 끊긴 동안 adb 셸 됨). `acc_cycle` 과 `psu` 스텝은 랙 장비에서 거부된다 |
 | Guard 에서 오래 두기 (600초 뒤 동작, Low Power) | 해 본 적 없음 | - | 8초 차단만 해 봄 |
 | 부팅 로그 수집 | 할 수 있음 | 기기 syslog 를 adb 로 따라 읽음 (회사 PC 와 같음) | syslogd 가 뜬 뒤부터만. 부트로더·초기 커널 로그는 UART 에 있으나 실행기가 읽지 않는다 |
 | 실행 중 로그 수집 | 할 수 있음 | 회사 PC 와 같음 (`wait` / `absent`) | - |
 | 실행 중 셸 명령 실행과 출력 확인 | 할 수 있음 | 실행기 `shell` (회사 PC 와 같음) | - |
 | setting.ini 값 읽기 | 할 수 있음 | adb 셸 grep (`/mnt/user0/config/setting.ini`. SD 사본 `/mnt/mmc0/config/setting.ini` 도 같은 내용) | - |
-| setting.ini 값 바꾸기 (있는 키), 없는 키 추가 | 할 수 있음 | 실행기 `setting` (회사 PC 와 같음) | 랙에서 실행기로는 아직 안 돌림. 제약은 회사 PC 와 같다(소리 키는 0 만, 네트워크·서버·계정 키 금지). 설정 폴더에 예전 백업(`setting.ini.bak_*`, `before_restore_*`)이 수십 개 있다. 건드리지 않는다 |
+| setting.ini 값 바꾸기 (있는 키), 없는 키 추가 | 할 수 있음 | 실행기 `setting` (회사 PC 와 같음) | 2026-12-29 두 대에서 통과(GUARD_MODE_TIMEOUT 600→300, 내장·SD 둘 다 바뀌고 원복 md5 일치). 제약은 회사 PC 와 같다(소리 키는 0 만, 네트워크·서버·계정 키 금지). 설정 폴더에 예전 백업(`setting.ini.bak_*`, `before_restore_*`)이 수십 개 있다. 건드리지 않는다 |
 | 설정 파일 통째 교체, 공장 초기화, 포맷 | 할 수 없음 | - | 금지 |
-| 장비에 파일 넣기 (push·pull), 임시 파일 | 할 수 있음 | 실행기 `push_pull`, `tmpfile` (회사 PC 와 같음) | 랙에서는 아직 안 돌림. SD 여유는 약 1.2GB 뿐이다(녹화로 98% 사용) |
+| 장비에 파일 넣기 (push·pull), 임시 파일 | 할 수 있음 | 실행기 `push_pull`, `tmpfile` (회사 PC 와 같음) | 2026-12-29 두 대에서 통과(`tmpfile`, `ishell`, `push_pull` 16MiB `/tmp`). SD 여유는 약 1.2GB 뿐이다(녹화로 98% 사용) |
 | 전원 전압 바꾸기 | 할 수 없음 | - | 전원공급기 제어 수단이 없고 전원이 6대 공통이다. 실행기가 `psu` 를 거부하고 그 TC 는 "미실행"이 된다. 전압이 조건인 TC 는 회사 PC 장비로 한다 |
 | OBD Pro 가 필요한 TC | 할 수 없음 | - | 랙 장비는 OBD Pro 배선이 아니다. 회사 PC 장비로 한다 |
 | 케이블·센서 분리와 연결 (G센서 충격, SIM, USB) | 할 수 없음 | - | 사람 손이 필요 |
 | LTE 가 필요한 TC | 할 수 없음 | - | SIM 이 없다 |
-| 가짜 WebSocket 서버에 붙이기 | 확인 안 됨 | 실행기 `fake_ws` (회사 PC 와 같음). 가짜 서버 파일은 `C:\fw674\tools\fake_dms_ws.py` | 랙에서 한 번도 안 돌림. 처음 쓰는 TC 는 `ws_<TC id>.jsonl` 에 `handshake` 가 찍혔는지부터 확인한다 |
+| 가짜 WebSocket 서버에 붙이기 | 할 수 있음 (#4 만 확인) | 실행기 `fake_ws` (회사 PC 와 같음). 가짜 서버 파일은 `C:\fw674\tools\fake_dms_ws.py` | 2026-12-29 #4 에서 통과(handshake 1건, pong 2건, 원복 md5 일치). #5 는 재부팅 뒤 adb 가 끊겨 확인 못 함. 처음 쓰는 TC 는 `ws_<TC id>.jsonl` 에 `handshake` 가 찍혔는지부터 확인한다 |
 | 서버 명령 보내기, 서버로 올리게 만들기 | 할 수 없음 | - | 회사 PC 와 같음 |
 | FOTA 예약 | 할 수 없음 | - | 사용자가 직접 실행하는 규칙 |
-| 펌웨어 올리기·내리기 | 확인 안 됨 (도구는 있음) | `xvd_fwswap.py install` (adb push 로 SD `program` 폴더에 넣고 adb reboot). 방법은 rack_fw_method.md 의 XVD-302 절 | 랙에서는 지금까지 FOTA 로만 올렸다. 이 도구로는 아직 한 번도 안 올렸다 → 첫 실행은 #4 한 대로 사용자가 보는 자리에서. 이미지 771~820MB, SD 여유 약 1.2GB. 검증1 은 "검증 시작" 요청에 적힌 장비 한 대에, 그 일감의 수정 빌드와 직전 빌드만 올린다. 끝나도 되돌리지 않는다 |
+| 펌웨어 올리기·내리기 | 확인 안 됨 (도구는 있음) | `xvd_fwswap.py install` (adb push 로 SD `program` 폴더에 넣고 adb reboot). 방법은 rack_fw_method.md 의 XVD-302 절 | 2026-12-29 #4 에 같은 버전 이미지로 올리는 경로(push, md5, program 폴더, 재부팅)까지 확인. 다른 버전으로 실제로 바뀌는 것은 아직 안 해 봄 → 다른 버전을 처음 올리는 실행은 #4 한 대로 사용자가 보는 자리에서. 장비에 이미 수정 빌드가 있으면 설치를 건너뛴다. 이미지 771~820MB, SD 여유 약 1.2GB. 검증1 은 "검증 시작" 요청에 적힌 장비 한 대에, 그 일감의 수정 빌드와 직전 빌드만 올린다. 끝나도 되돌리지 않는다 |
 | 화면 확인, 실제 소리 확인, 본체 버튼 | 할 수 없음 | - | 수단 없음. 랙은 소리 관련 키 0 유지 |
 | ADAS/DSM 이벤트 로그 확인 | 확인 안 됨 | - | 랙 장비는 샘플 영상이 들어가 ADAS 줄(`AdasSampleReader … 45km/h`)이 계속 찍힌다. 검증1 TC 로 써 본 적은 없다 |
 | 1시간 넘는 연속 실행 | 확인 안 됨 | - | 검증1 로는 해 본 적 없음 |
-| adb 가 죽었을 때 살리기 | 할 수 없음 | - | B+ 를 끊을 수 없다. 2026-12-29 재배선 중 #4 의 USB 가 두 번 빠졌고(커널 `read descriptors` 반복), 사람이 USB 를 다시 꽂아 붙였다. adb 가 안 붙으면 멈추고 사유를 남긴다 |
+| adb 가 죽었을 때 살리기 | 할 수 없음 | - | B+ 를 끊을 수 없다. 2026-12-29 재배선 중 #4 의 USB 가 두 번 빠졌고(커널 `read descriptors` 반복), 사람이 USB 를 다시 꽂아 붙였다. 같은 날 #5 는 재부팅 뒤 부팅 29초에 커널 `UsbFfs-worker: page allocation failure: order:4` 가 찍히고 adb 가 죽었다(장비는 살아 있음, 설정이 바뀐 채 남음). adb 가 안 붙으면 멈추고 사유를 남긴다 |
 
 ## IX3000 (회사 PC 장비: ix3000. 랙에는 없음)
 - 작성: 회사 PC 세션, 2026-12-14. 점검용 TC 3개(셸 재부팅, ACC 사이클, 설정 한 개 변경·원복)와 FW 교체 2회를 실제로 해 본 것만 "할 수 있음".
