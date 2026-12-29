@@ -855,7 +855,10 @@ class Runner:
                     rec.update(boot_line=hit[0] if hit else None, version=self.version() if hit else "")
                     note = "" if hit else "부팅 완료 줄이 안 나옴"
                 elif do == "acc_cycle":
-                    if not self.spec.get("allow_acc"):
+                    if DUTS[self.name].get("rack"):
+                        # 랙은 B+ 가 살아 있어 ACC 를 끊어도 꺼지지 않고 Guard 로 간다(2026-12-29 실측). 부팅 완료를 기다리는 이 스텝은 못 쓴다
+                        ok, note = False, "이 장비는 acc_cycle 을 쓰지 않음(랙은 ACC 를 끊어도 꺼지지 않아 재부팅이 없다). 회사 PC 벤치에서 돌린다"
+                    elif not self.spec.get("allow_acc"):
                         ok, note = False, "spec 에 allow_acc 가 없음(ACC 는 두 장비가 같은 채널)"
                     else:
                         start, hit = self.acc_cycle(int(st.get("off_s", 20)))
