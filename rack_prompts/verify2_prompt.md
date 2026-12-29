@@ -13,6 +13,12 @@
 - "이번 실행"의 검토함 폴더는 이 PC 로컬에 복사해 둔 것이다. 네트워크 경로(\\fs2\...)는 읽거나 실행하지 않는다. tc.md, 검증1 결과, review.md 는 전부 이 폴더에 있다.
 - 결과는 이 폴더에 기록하면 된다. 끝나면 실행 도구가 검토함 원본으로 옮긴다.
 - 검증1 근거의 로그 파일은 이 PC 로컬 경로다(C:\qa-bench\log\...). 그대로 열면 된다.
+- 검증1 을 랙 PC 에서 돌린 작업(검증1 결과의 device 가 rack_ 으로 시작)은 로그가 다른 곳에 있다(2026-12-29).
+  - 검증1 은 로그 경로를 `\\fs2\...\검토함\work\<작업 id>\logs\<장비>\<실행 시각>\<파일>` 로 적고, 괄호 안에 랙 PC 의 경로(`C:\fw674\...` 등)를 같이 적는다.
+  - 그 로그는 이 폴더의 같은 위치에 복사돼 있다: `C:\qa-bench\verify2_work\qa_base\work\<작업 id>\logs\<장비>\<실행 시각>\<파일>`. 이 경로로 연다. `\\fs2` 경로와 괄호 안의 랙 PC 경로는 열지 않는다(랙 PC 경로는 이 PC 에 없다).
+  - 줄 번호는 그 파일 기준 그대로다. C:\qa-bench\log 아래에서 찾지 않는다.
+  - 복사된 폴더에 그 실행 시각 폴더가 없으면 근거 부족이고, 이유에 "검토함에 로그가 올라오지 않음"이라고 적는다.
+  - XVD-302 로그(syslog.log)의 펌웨어 버전은 `RecorderFWVersion` 줄이나 `FW_VERSION XVD-302_<버전>` 줄로 본다. 검증1 이 인용한 쪽을 연다.
 - <검토함>\tools\verify_report.py 를 쓴다. --base 는 주지 않는다(스스로 이 폴더를 찾는다).
   실행 명령은 반드시 `C:\qa-bench\.venv\Scripts\python C:\qa-bench\verify2_work\qa_base\tools\verify_report.py ...` 로 시작해야 한다(2026-12-14 부터 이 형태만 허용된다). `python verify_report.py`, 상대 경로, 앞에 `cd`·`$env:` 를 붙인 명령, 다른 명령과 `;` 로 이은 명령은 거부된다. 아래의 "python verify_report.py" 는 이 명령을 줄여 쓴 것이다.
 - python verify_report.py --list 에서 대상 작업을 찾는다. tc, verify1, review 경로가 나온다. todo 가 verify2 가 아니면 멈춘다.

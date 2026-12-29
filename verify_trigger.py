@@ -324,6 +324,19 @@ def make_local(base, cwd, job, step, name="qa_base", device=None, before=False):
             p = os.path.join(src, name)
             if os.path.isfile(p) and os.path.getsize(p) < 20 * 1024 * 1024:
                 copy_file(p, os.path.join(local, folder, name))
+    if step == "verify2":
+        # 랙 PC 에서 돌린 검증1 의 근거 로그는 원본 검토함 work\<일감>\logs\ 에만 있다. 검증2 가 읽을 수 있게 같은 위치로 복사한다
+        # (2026-12-29: XVD302-793 검증2 가 로그를 못 열어 3건 모두 근거 부족). 200MB 넘는 파일은 건너뛴다.
+        src = os.path.join(base, "work", jid, "logs")
+        n = 0
+        for root, _dirs, files in os.walk(src):
+            for fn in files:
+                p = os.path.join(root, fn)
+                if os.path.getsize(p) <= 200 * 1024 * 1024:
+                    copy_file(p, os.path.join(local, "work", jid, "logs", os.path.relpath(p, src)))
+                    n += 1
+        if n:
+            print("검증1 근거 로그 %d개를 로컬로 복사: work\\%s\\logs" % (n, jid))
     if step == "verify1" and job.get("issueKey"):
         for fw in verify_report.find_firmware(job):
             copy_file(fw["file"], os.path.join(local, "fw", job["issueKey"], os.path.basename(fw["file"])))
