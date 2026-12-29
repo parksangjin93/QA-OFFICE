@@ -7,14 +7,18 @@
   python xvd_run.py psu_state                    읽기만: PSU 설정·측정값, 잠금 파일
   python xvd_run.py psu_recover                  앞 실행이 죽어서 전압이 내려간 채 남았으면 잠금에 적힌 처음 전압으로 되돌린다
 
-장비: xvd302_xt (adb 0013605), xvd302_vz (adb 0014441)
+장비: xvd302_xt (adb 0013605), xvd302_vz (adb 0014441)  회사 PC 벤치
+      rack_xvd302_xt (adb 0011280, 랙 #4), rack_xvd302_vz (adb 0010506, 랙 #5)  랙 PC 검증1 전용(2026-12-29 배선)
+PC 마다 다른 값(adb 경로, 로그 폴더, 릴레이 주소)은 이 파일 옆의 xvd_site.json 에 적는다. 없으면 회사 PC 값이다.
+  {"adb": "C:\\adb\\adb.exe", "log_root": "C:\\qa-bench\\log", "pdu_url": "http://127.0.0.1:<포트>/mcp/PDU"}
+  rack_ 장비는 xvd_site.json 에 pdu_url 이 있어야 ACC 를 건드린다(회사 PC 의 릴레이 주소로 잘못 보내지 않게).
 
 spec.json
   {"cases": [{"id": "V01", "name": "설명", "steps": [
       {"do": "setting", "set": {"KEY": "VAL"}},          설정 변경(있는 키만). 뒤에 reboot 를 따로 둔다. TC 끝에 자동 원복 + 재부팅
       {"do": "setting", "set": {"NEWKEY": "VAL"}, "add": {"NEWKEY": "OLDKEY"}}   파일에 없는 NEWKEY 를 기존 키 OLDKEY 다음 줄에 넣는다. 원복하면 사라진다
       {"do": "reboot"},                                  adb 셸에서 sync 후 reboot, 부팅 완료((LogWriter) BOOT)까지 기다림
-      {"do": "acc_cycle", "off_s": 20},                  릴레이 CH1 로 ACC 를 끊었다 넣음(두 장비가 같은 채널). spec 맨 위에 "allow_acc": true 가 있어야 한다
+      {"do": "acc_cycle", "off_s": 20},                  릴레이로 ACC 를 끊었다 넣음(회사 PC 는 두 장비가 같은 CH1, 랙은 장비마다 다른 채널). spec 맨 위에 "allow_acc": true 가 있어야 한다
       {"do": "wait", "pattern": "정규식", "timeout": 120},  마지막 재부팅(없으면 TC 시작) 뒤 로그에 나올 때까지 기다림
       {"do": "absent", "pattern": "정규식"},              마지막 재부팅(없으면 TC 시작) 뒤 지금까지 로그에 없어야 함
       {"do": "shell", "cmd": "셸 명령", "expect": "정규식"}, 출력에 정규식이 있어야 함(expect 없으면 출력만 남김)
@@ -51,19 +55,32 @@ import time
 import urllib.request
 from pathlib import Path
 
-ADB = r"C:\adb\adb.exe"
+def _site():
+    try:
+        d = json.loads((Path(__file__).resolve().parent / "xvd_site.json").read_text(encoding="utf-8-sig"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+SITE = _site()
+ADB = str(SITE.get("adb") or r"C:\adb\adb.exe")
+# acc_ch / acc_alias: 이 장비의 ACC 릴레이 채널과 CoTerm 의 채널 이름(대조용). psu: 전원공급기 스텝을 쓸 수 있는지.
+# 회사 PC: 2026-12-11 사용자 - XVD-302 ACC 는 CH1 만 쓴다(두 대 공통). CoTerm 별칭이 바뀌면 여기도 바꾼다.
+# 랙 PC: 2026-12-29 배선 - #4(XT) CH1, #5(VZ) CH2. 전원은 6대 공통이고 VCC 릴레이가 없어서 전원공급기 스텝은 못 쓴다.
 DUTS = {
-    "xvd302_xt": {"serial": "0013605", "log": "XVD302_XT"},
-    "xvd302_vz": {"serial": "0014441", "log": "XVD302_VZ"},
+    "xvd302_xt": {"serial": "0013605", "log": "XVD302_XT", "acc_ch": 1, "acc_alias": "OBD PRO", "psu": True},
+    "xvd302_vz": {"serial": "0014441", "log": "XVD302_VZ", "acc_ch": 1, "acc_alias": "OBD PRO", "psu": True},
+    "rack_xvd302_xt": {"serial": "0011280", "log": "RACK_XVD302_XT", "acc_ch": 1, "acc_alias": "검증 XT ACC", "psu": False, "rack": True},
+    "rack_xvd302_vz": {"serial": "0010506", "log": "RACK_XVD302_VZ", "acc_ch": 2, "acc_alias": "검증 VZ ACC", "psu": False, "rack": True},
 }
-LOG_ROOT = Path(r"C:\qa-bench\log")
+LOG_ROOT = Path(str(SITE.get("log_root") or r"C:\qa-bench\log"))
 INI = "/mnt/user0/config/setting.ini"
 INI_SD = "/mnt/mmc0/config/setting.ini"
 BAK = "/mnt/user0/setting.ini.bench_bak"
 BAK_SD = "/mnt/user0/setting.ini.bench_bak_sd"
 BOOT_DONE = r"\(LogWriter:\d+\) BOOT"
-PDU_URL = "http://127.0.0.1:8767/mcp/PDU"
-ACC_CH, ACC_ALIAS = 1, "OBD PRO"       # 2026-12-11 사용자: XVD-302 ACC 는 CH1 만 쓴다. CoTerm 별칭이 바뀌면 여기도 바꾼다
+PDU_URL = str(SITE.get("pdu_url") or "http://127.0.0.1:8767/mcp/PDU")
 # 넣지 않는 설정: 소리(0 만 허용), 네트워크·서버·계정(시험 환경을 깨거나 FW 를 받을 길이 없어질 수 있다)
 PSU_URL = "http://127.0.0.1:8767/mcp/PSU"   # XVD302 두 대 + IX3000 + KP2 가 같이 쓰는 전원공급기
 PSU_MODEL = "SPE6103"
@@ -260,7 +277,22 @@ def pdu(name, args=None, url=None):
     return d["result"]["content"][0]["text"]
 
 
-def acc_set(on):
+def acc_channel(name):
+    """이 장비의 ACC 채널 상태(power_status 의 한 칸). 채널 이름이 기대와 다르면 예외. 읽기만 한다."""
+    d = DUTS[name]
+    if d.get("rack") and not SITE.get("pdu_url"):
+        raise RuntimeError("xvd_site.json 에 pdu_url 이 없음 -> 랙 장비의 ACC 를 건드리지 않음")
+    st = json.loads(pdu("power_status"), strict=False)
+    ch = next(c for c in st["ch"] if c["n"] == d["acc_ch"])
+    if d["acc_alias"].replace(" ", "").upper() not in ch.get("alias", "").replace(" ", "").upper():
+        raise RuntimeError(f"CH{d['acc_ch']} 별칭이 '{ch.get('alias')}' (기대 '{d['acc_alias']}') -> ACC 를 건드리지 않음")
+    return ch
+
+
+def acc_set(on, name):
+    ACC_CH, ACC_ALIAS = DUTS[name]["acc_ch"], DUTS[name]["acc_alias"]
+    if DUTS[name].get("rack") and not SITE.get("pdu_url"):
+        raise RuntimeError("xvd_site.json 에 pdu_url 이 없음 -> 랙 장비의 ACC 를 건드리지 않음")
     st = json.loads(pdu("power_status"), strict=False)
     ch = next(c for c in st["ch"] if c["n"] == ACC_CH)
     # 별칭은 띄어쓰기·대소문자를 빼고 대조한다(2026-12-21: CoTerm 별칭이 'OBDPRO' 로 바뀌어 'OBD PRO' 와 안 맞아 acc_cycle 이 거부됐다)
@@ -496,12 +528,12 @@ class Runner:
 
     def acc_cycle(self, off_s):
         start = self.col.count()
-        self.col.mark(f"ACC OFF (CH{ACC_CH}, {off_s}초)")
-        acc_set(False)
+        self.col.mark(f"ACC OFF (CH{DUTS[self.name]['acc_ch']}, {off_s}초)")
+        acc_set(False, self.name)
         try:
             time.sleep(off_s)
         finally:
-            acc_set(True)
+            acc_set(True, self.name)
             self.col.mark("ACC ON")
         hit = self.wait_boot(start, 240)
         return start, hit
@@ -707,6 +739,8 @@ class Runner:
 
     # ---- 전원공급기
     def psu(self, st):
+        if not DUTS[self.name].get("psu"):
+            return False, "이 장비는 전원공급기 스텝을 쓰지 않음(랙은 전원이 6대 공통이라 전압을 못 바꾼다). 회사 PC 벤치에서 돌린다", {}
         if not self.spec.get("allow_psu"):
             return False, "spec 에 allow_psu 가 없음(PSU 는 XVD302 두 대와 IX3000, KP2 가 같이 쓴다)", {}
         if st.get("restore"):
@@ -778,7 +812,7 @@ class Runner:
         back = self.adb.alive()
         self.event(kind="adb_recover", booted=bool(hit), adb=back)
         return (f"전압 복귀 뒤 adb 끊김({wait_s}초). 장비가 멈춘 것인지 adb 용 USB 만 죽은 것인지는 이 로그로 알 수 없음. "
-                f"ACC 사이클(CH{ACC_CH}, 다른 장비도 같이 재부팅됨)로 복구: " + ("adb 다시 붙음" if back else "실패"))
+                f"ACC 사이클(CH{DUTS[self.name]['acc_ch']}, 다른 장비도 같이 재부팅됨)로 복구: " + ("adb 다시 붙음" if back else "실패"))
 
     def psu_back(self):
         """처음 전압으로 되돌리고 잠금을 지운다. 못 되돌리면 잠금을 남겨 둔다(다른 장비 검증이 시작하지 않게)."""
@@ -938,7 +972,7 @@ class Runner:
             raise SystemExit(f"{self.name} adb 연결 없음")
         if self.adb.sh(f"ls {BAK}", 20)[0] == 0:
             raise SystemExit(f"앞 실행의 설정 백업 {BAK} 이 남아 있음 -> 시작하지 않음(사람이 확인)")
-        if self.spec.get("allow_psu"):
+        if self.spec.get("allow_psu") and DUTS[self.name].get("psu"):
             left = psu_recover()
             if left != "잠금 없음":
                 say("PSU: " + left)
@@ -1018,8 +1052,15 @@ def cmd_preflight(name):
         rc, out = a.sh(f"[ -s {INI} ] && echo OK", 20)
         if "OK" not in out:
             problems.append("setting.ini 가 없거나 비어 있음")
-    if PSU_LOCK.exists():
+    if DUTS[name].get("psu") and PSU_LOCK.exists():
         problems.append("전원공급기 전압을 바꿔 둔 잠금이 남아 있음(%s)" % PSU_LOCK.name)
+    if DUTS[name].get("rack"):
+        # 랙 장비는 ACC 릴레이가 장비마다 따로다. 채널 이름이 맞고 켜져 있는지 읽기만 한다.
+        try:
+            if not acc_channel(name).get("on"):
+                problems.append("ACC 릴레이 CH%d 가 꺼져 있음" % DUTS[name]["acc_ch"])
+        except Exception as e:
+            problems.append("ACC 릴레이 확인 실패: %s" % str(e)[:160])
     print(json.dumps({"ok": not problems, "dut": name, "version": version, "problems": problems}, ensure_ascii=False))
     raise SystemExit(0 if not problems else 1)
 
