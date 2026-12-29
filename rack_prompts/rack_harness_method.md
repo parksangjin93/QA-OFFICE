@@ -231,7 +231,7 @@ python evid.py <실행 폴더> <TC_ID> --show "<찾을 정규식>" --absent "<�
 
 랙 XVD 검증1 은 랙의 xvd302-harness 가 아니라 **회사 PC 와 같은 실행기(xvd_run.py)** 로 돌린다. 스텝 종류, spec 형식, 실행 폴더의 파일, 근거 적는 법은 bench_harness_method.md 의 "XVD-302 실행기" 절과 "가짜 WebSocket 서버" 절과 같다. **그 두 절만** 읽고, 아래에 적은 것은 아래를 따른다. bench_harness_method.md 의 다른 장(폴더, 콘솔과 전원, CRX·IX3000)은 따르지 않는다.
 
-랙에서는 2026-12-29 에 점검용 spec(TC 8개)을 두 대에서 돌려 봤다. `shell`, `acc_off`/`acc_on`, `reboot`, `setting`, `tmpfile`, `ishell`, `push_pull` 은 두 대 모두 통과했고, `fake_ws` 는 #4 에서만 통과했다(#5 는 재부팅 뒤 adb 가 끊겨 확인 못 함). 일감의 TC 로 돌린 적은 아직 없다. 처음 쓰는 스텝은 summary 만 믿지 말고 syslog.log 로 직접 확인한다.
+랙에서는 2026-12-29 에 점검용 spec(TC 8개)을 두 대에서 돌려 봤다. `shell`, `acc_off`/`acc_on`, `reboot`, `setting`, `tmpfile`, `ishell`, `push_pull` 은 두 대 모두 통과했고, `fake_ws` 는 #4 에서만 통과했다(#5 는 재부팅 뒤 adb 가 끊겨 확인 못 함). 일감의 TC 로는 같은 날 XVD302-793 을 rack_xvd302_vz 로 한 번 돌렸다(재부팅 6번 동안 adb 유지). rack_xvd302_xt 로 일감을 돌린 적은 아직 없다. 처음 쓰는 스텝은 summary 만 믿지 말고 syslog.log 로 직접 확인한다.
 
 ### 장비
 
