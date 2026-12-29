@@ -551,7 +551,7 @@ def _runner_blocked(device):
         c.update(at=time.time(), rows=rows, locks=locks)
     mine = [r for r in c["rows"] if device in (r.get("devices") or [])]
     if not mine:
-        return "이 장비를 집는 실행기가 켜진 적이 없음(랙 PC 의 예약 작업이 꺼져 있음)" if device.startswith("rack_") else ""
+        return "랙 PC 실행기가 이 장비를 아직 집지 않음(예약 작업이 꺼져 있거나 그 PC 설정에 이 장비가 없음)" if device.startswith("rack_") else ""
     last = max(mine, key=lambda r: str(r.get("at") or ""))
     try:
         age = (datetime.now(KST) - datetime.fromisoformat(str(last.get("at")))).total_seconds()

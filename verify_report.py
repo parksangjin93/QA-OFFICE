@@ -431,7 +431,9 @@ def _commit_time(job):
 
 
 def _device_product(device, product):
-    return not device or re.sub(r"[^a-z0-9]", "", str(product).lower()) == re.sub(r"[^a-z0-9]", "", str(device).lower())
+    # 랙 장비 이름(rack_<이름>)은 앞의 rack_ 을 떼고 제품과 맞춘다(2026-12-29)
+    dev = re.sub(r"^rack_", "", str(device or "").lower())
+    return not device or re.sub(r"[^a-z0-9]", "", str(product).lower()) == re.sub(r"[^a-z0-9]", "", dev)
 
 
 def fw_version(product, name):
@@ -475,7 +477,8 @@ def before_candidates(job, device=None):
     products = [str(p) for p in job.get("products") or []]
     vz = "_vz" in str(job.get("branch") or "").lower()
     mine = set(str(job.get(k) or "")[:6].lower() for k in ("sha", "fwSha")) - set([""])
-    want_x = {"xvd302_xt": False, "xvd302_vz": True}.get(str(device or "").lower())
+    # 장비가 받는 이미지: 회사 PC 의 XT 만 X 없는 이미지, 나머지(회사 VZ, 랙 #4 XT, 랙 #5 VZ)는 X 이미지(2026-12-29 랙 실측)
+    want_x = {"xvd302_xt": False, "xvd302_vz": True, "rack_xvd302_xt": True, "rack_xvd302_vz": True}.get(str(device or "").lower())
     out = []
 
     my_branch = str(job.get("branch") or "")
