@@ -629,9 +629,13 @@ def main():
             print("  %s  %s  %s%s" % (at, LABEL[req_of(job, sl)["step"]], job.get("id"),
                                     "  (둘째 장비 %s)" % req_of(job, sl).get("device") if sl == EXTRA else ""))
         act = v1_active(base, t_v1)
-        print("실행 중인 검증1 (%d / 동시 %d 까지): %s" % (len(act), max_v1, "없음" if not act else ""))
-        for g, cur in act:
+        # 하네스가 잡은 잠금(step harness)은 동시 실행 한도에 세지 않는다. 표시도 나눠 찍는다(2026-12-29)
+        v1_only = [(g, cur) for g, cur in act if (cur or {}).get("step") != "harness"]
+        hn_only = [(g, cur) for g, cur in act if (cur or {}).get("step") == "harness"]
+        print("실행 중인 검증1 (%d / 동시 %d 까지): %s" % (len(v1_only), max_v1, "없음" if not v1_only else ""))
+        for g, cur in v1_only:
             print("  묶음 %s: %s" % (g, json.dumps(cur, ensure_ascii=False)))
+        print("하네스가 잡은 묶음 (%d, 한도에 안 셈): %s" % (len(hn_only), ", ".join(g for g, _ in hn_only) or "없음"))
         print("장비 묶음: %s" % (json.dumps(conf.get("groups") or {}, ensure_ascii=False) or "없음"))
         held = lock_held(locks["verify2"], int(conf["timeoutMin"].get("verify2", 90)))
         print("실행 중인 검증2: %s" % (json.dumps(held, ensure_ascii=False) if held else "없음"))
