@@ -760,6 +760,12 @@ def act_verify_request(body):
         device = str((job.get("verify1") or {}).get("device") or (job.get("verifyRequest") or {}).get("device") or "")
     if _can_start(job) != step:
         raise Refused("지금은 %s 을 시작할 수 없는 상태입니다." % REQ_LABEL[step])
+    if step == "verify1":
+        held = _job_lock(jid)
+        if held:
+            # 실행기는 잠금을 잡고 1~2분 뒤에야 "시작함"으로 적는다. 그 사이에 다른 장비로 다시 누르면 두 PC 가 같이 돈다(2026-12-29 793).
+            raise Refused("이 일감의 검증1 을 %s 가 %s 장비로 이미 가져갔습니다(%s). 끝나거나 멈춘 뒤 다시 눌러 주세요."
+                          % (held.get("host") or "실행기", held.get("device") or "?", str(held.get("at") or "")[11:16]))
     if step == "verify1" and _verify1_scope(jid) == 0:
         raise Refused("검증1 대상 TC 가 0건입니다. 랙에서 돌릴 것이 없습니다.")
     alt_note = ""
@@ -789,6 +795,22 @@ def act_verify_request(body):
     write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
     return {"ok": True, "message": "%s 시작을 요청했습니다(%s). 실행 도구가 가져가면 진행 중으로 바뀝니다.%s" % (
         REQ_LABEL[step], (device + (" + " + also if also else "")) or "장비 지정 없음", alt_note)}
+
+
+def _job_lock(jid):
+    """이 일감의 검증1 을 잡고 있는 실행기 잠금(status\\verify_trigger_v1_*.lock). 없으면 None. 하네스 잠금과 7시간 넘은 잠금은 뺀다."""
+    import glob as _glob
+    for p in sorted(_glob.glob(os.path.join(BASE, "status", "verify_trigger_v1_*.lock"))):
+        try:
+            cur = json.loads(read_text(p))
+            if not isinstance(cur, dict) or cur.get("step") != "verify1" or cur.get("job") != jid:
+                continue
+            if (datetime.now().astimezone() - datetime.fromisoformat(str(cur.get("at")))).total_seconds() > 7 * 3600:
+                continue
+            return cur
+        except Exception:
+            continue
+    return None
 
 
 def _extra_busy(job):

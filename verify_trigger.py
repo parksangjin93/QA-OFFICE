@@ -696,6 +696,13 @@ def main():
     picked, hits, active = None, None, v1_active(base, t_v1)
     me = socket.gethostname()
 
+    def same_job(act, job, slot, dev):
+        """같은 일감의 검증1 을 다른 장비로 이미 잡은 잠금들(2026-12-29: 793 이 회사 PC 와 랙에서 같이 돌았다).
+        두 대 검증(둘째 장비 요청)은 일부러 같이 도는 것이라 뺀다."""
+        mate = str((job.get(EXTRA if slot == SLOT else SLOT) or {}).get("device") or "")
+        return [c for _, c in act if c.get("job") == job.get("id") and c.get("step") == "verify1"
+                and str(c.get("device") or "") not in ("", dev, mate)]
+
     def mine_v1(act):
         """잠금 가운데 이 PC 가 돌리는 검증1. 하네스가 잡은 것과 다른 PC 의 검증1 은 동시 실행 수에 넣지 않는다."""
         return [c for _, c in act if c.get("step") not in ("harness", "?") and c.get("host") in (None, me)]
@@ -724,6 +731,12 @@ def main():
             if same:
                 update_request(job_path, slot, waiting="릴레이를 같이 쓰는 장비로 다른 검증1 이 도는 중: %s (%s 확인)" % (same[0].get("job"), stamp))
                 print("같은 묶음(%s)의 검증1 이 도는 중: %s" % (grp, job.get("id")))
+                continue
+            dup = same_job(active, job, slot, dev)
+            if dup:
+                update_request(job_path, slot, waiting="이 일감의 검증1 이 다른 장비로 이미 도는 중: %s (%s). 그쪽이 끝나거나 멈춘 뒤 시작합니다. (%s 확인)"
+                               % (dup[0].get("device"), dup[0].get("host") or "?", stamp))
+                print("같은 일감이 다른 장비로 도는 중: %s -> %s" % (job.get("id"), dup[0].get("device")))
                 continue
             if len(mine_v1(active)) >= max_v1:
                 update_request(job_path, slot, waiting="검증1 이 이미 %d개 돌고 있음(동시 %d개까지) (%s 확인)" % (len(mine_v1(active)), max_v1, stamp))
@@ -767,6 +780,24 @@ def main():
                             "at": now_iso()}, int(conf["timeoutMin"].get(step, 360))):
         print("다른 실행이 방금 잠금을 잡음: " + os.path.basename(lock))
         return 0
+    if step == "verify1":
+        # 두 PC 가 같은 순간에 같은 일감을 서로 다른 장비로 잡았으면 늦게 잡은 쪽이 놓는다(같은 시각이면 PC 이름이 뒤인 쪽).
+        try:
+            my_at = str(load_json(lock).get("at") or "")[:19]      # 내가 방금 적은 시각으로 견준다(지금 시각으로 견주면 둘 다 놓는다)
+        except (OSError, ValueError):
+            my_at = now_iso()[:19]
+        me_key = (my_at, socket.gethostname())
+        dup = [c for c in same_job(v1_active(base, t_v1), job, slot, device)
+               if (str(c.get("at") or "")[:19], str(c.get("host") or "")) < me_key]
+        if dup:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+            update_request(job_path, slot, waiting="이 일감의 검증1 이 다른 장비로 이미 도는 중: %s (%s). 그쪽이 끝나거나 멈춘 뒤 시작합니다."
+                           % (dup[0].get("device"), dup[0].get("host") or "?"))
+            print("같은 일감을 다른 PC 가 먼저 잡아 잠금을 놓음: " + job["id"])
+            return 0
     if step == "verify1" and len(mine_v1(v1_active(base, t_v1))) > max_v1:
         # 예약 작업이 겹쳐 돌면 둘이 같이 한도 아래로 보고 잡을 수 있다. 잡은 뒤 다시 세어 넘으면 놓는다.
         try:
