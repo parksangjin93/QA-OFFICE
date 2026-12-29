@@ -2,13 +2,15 @@
 
 - 작성: 랙 PC 세션(rack-A), 2026-12-08. 고침: 2026-12-24 (랙에서 검증1 을 정기 하네스와 같이 돌리는 구성으로 바뀜).
 - 근거: CRX3212-674 검증(2026-12-07, 2026-12-08)에서 실제로 한 것과, 2026-12-24 에 trx3208 한 대로 확인한 것. 해 보지 않은 것은 "해 본 적 없음"이라고 적었다.
-- 대상 장비: 아래 3대. xvm508, XVD-302 는 이 파일의 방법으로 돌리지 않는다.
+- 대상 장비: 아래 5대. xvm508 은 이 파일의 방법으로 돌리지 않는다. `rack_xvd302_` 로 시작하는 두 대는 1~7번이 아니라 맨 끝의 "XVD-302 랙 장비" 절만 따른다(2026-12-29 추가).
 
   | 일감 파일·지시문의 이름 | 랙 내부 이름 | 제품 | 로그 폴더 |
   |---|---|---|---|
   | `rack_crx3212` | crx3212 | CRX3212 | `Desktop\log\CRX3212` |
   | `rack_trx3208` | trx3208 | TRX3208 | `Desktop\log\TRX3208` |
   | `rack_vmc8pro` | vmc8pro | VMC8PRO | `Desktop\log\VMC8PRO` |
+  | `rack_xvd302_xt` | 랙 #4 | XVD-302 (XT) | 맨 끝 "XVD-302 랙 장비" 절 |
+  | `rack_xvd302_vz` | 랙 #5 | XVD-302 (VZ) | 맨 끝 "XVD-302 랙 장비" 절 |
 
   - 하네스의 `--only` 에는 랙 내부 이름을 적는다. `fwswap.py`, `n_final_check.py` 는 두 이름을 다 받는다.
 - **한 번의 검증1 은 요청에 적힌 장비 한 대만 건드린다.** 나머지 장비는 그 시간에 정기 하네스가 돌고 있을 수 있다. 다른 장비의 콘솔에 붙거나 명령을 보내지 않는다.
@@ -222,3 +224,72 @@ python evid.py <실행 폴더> <TC_ID> --show "<찾을 정규식>" --absent "<�
   - 파일 하나가 200MB 를 넘으면 실행기가 옮기지 않고 로그에 남긴다. 그 경우는 결과의 note 에 파일 이름과 크기를 적는다.
 - `C:\fw674` 폴더, 그 안의 이미지와 스크립트는 지우지 않는다. `C:\fw_keep\` 은 건드리지 않는다.
 - 정기 하네스 실행은 다시 걸지 않는다. 사용자가 직접 건다. 잠금은 실행기가 푼다.
+
+## XVD-302 랙 장비 (rack_xvd302_xt, rack_xvd302_vz. 2026-12-29 초안)
+
+대상 장비 이름이 `rack_xvd302_` 로 시작하면 이 절만 따른다. 위 1~7번(crx 하네스 사본, mkspec.py, n_final_check.py, evid.py)은 CRX 계열용이라 해당 없다.
+
+랙 XVD 검증1 은 랙의 xvd302-harness 가 아니라 **회사 PC 와 같은 실행기(xvd_run.py)** 로 돌린다. 스텝 종류, spec 형식, 실행 폴더의 파일, 근거 적는 법은 bench_harness_method.md 의 "XVD-302 실행기" 절과 "가짜 WebSocket 서버" 절과 같다. **그 두 절만** 읽고, 아래에 적은 것은 아래를 따른다. bench_harness_method.md 의 다른 장(폴더, 콘솔과 전원, CRX·IX3000)은 따르지 않는다.
+
+랙에서는 2026-12-29 에 `preflight` 와 `state` 만 돌려 봤다. `run` 은 아직 한 번도 안 돌렸다. 처음 쓰는 스텝은 summary 만 믿지 말고 syslog.log 로 직접 확인한다.
+
+### 장비
+
+| 장비 이름 | 랙 장비 | adb | 펌웨어 | ACC 릴레이 |
+|---|---|---|---|---|
+| rack_xvd302_xt | #4 | 0011280 | XT, X 이미지 | PDU CH1 "검증 XT ACC" |
+| rack_xvd302_vz | #5 | 0010506 | VZ, X 이미지 | PDU CH2 "검증 VZ ACC" |
+
+- 요청에 적힌 장비 한 대만 쓴다. 다른 한 대와 하네스 장비 4대(0011389, 0013567, 0011868, 0014540)에는 adb 명령도 보내지 않는다.
+- B+ 는 6대 공통이고 끊을 수 없다. ACC 는 위 채널 하나만 그 장비에 물려 있다.
+
+### 쓰는 폴더
+
+| 무엇 | 위치 |
+|---|---|
+| 실행기 | `C:\fw674\xvd\xvd_run.py` (랙 값은 옆의 `xvd_site.json`. 고치지 않는다) |
+| 가짜 서버 | `C:\fw674\tools\fake_dms_ws.py` |
+| spec | `C:\fw674\specs\<일감 번호>_<장비 이름>_<순번>.json` |
+| 실행 폴더 | `C:\fw674\xvd_logs\<RACK_XVD302_XT 또는 RACK_XVD302_VZ>\<시각>\` |
+
+### 실행
+
+```
+cd C:\fw674\xvd
+$env:PYTHONIOENCODING='utf-8'
+python xvd_run.py preflight <장비>
+python xvd_run.py state     <장비>
+python xvd_run.py run       <장비> C:\fw674\specs\<일감 번호>_<장비 이름>_<순번>.json
+```
+
+- 시작 전에 `preflight` 를 한 번 돌린다. `"ok": true` 가 아니면 시작하지 않고 `problems` 를 그대로 적는다.
+- `run` 의 마지막 줄 `RUN_DIR <폴더>` 가 실행 폴더다.
+
+### 랙에서 다른 점
+
+- **`psu` 스텝은 쓰지 않는다.** 실행기가 거부하고 그 TC 는 "미실행"이 된다. 전압, OBD Pro 가 조건인 TC 는 처음부터 "미실행"으로 적고 이유에 "랙은 전원이 6대 공통이고 전압을 바꿀 수단이 없음. 회사 PC 장비로 돌려야 함"을 쓴다.
+- **`acc_cycle` 스텝은 쓰지 않는다.** 랙에서는 ACC 를 끊어도 꺼지지 않고 Guard 로 간다(2026-12-29 실측: 8초 차단 → `ACC Remove` → `Active mode -> Guard mode`, 다시 넣으면 `ACC Detect!!` → `Guard mode -> Active mode`, 재부팅 없음). `acc_cycle` 은 부팅 완료 줄을 기다리므로 시간 초과로 끝난다. 전원 차단 재부팅이 조건인 TC 는 "미실행"으로 적고 이유에 "랙은 B+ 를 끊을 수 없음"을 쓴다.
+- **ACC OFF(Guard 진입·복귀)가 조건인 TC 도 지금은 "미실행"이다.** 릴레이로 만들 수는 있지만 실행기에 그 스텝이 없다. 릴레이를 실행기 밖에서 직접 조작하지 않는다(`pdu_set` 을 직접 부르지 않는다).
+- spec 맨 위에 `"allow_acc": true`, `"allow_psu": true` 를 넣지 않는다.
+- 재부팅은 `reboot` 스텝만 쓴다.
+- LTE 가 필요한 TC 는 "미실행"이다(SIM 없음).
+- 로그 문구(`(LogWriter:<pid>) BOOT`, `FW_VERSION XVD-302_<버전>`)와 설정 파일 위치(`/mnt/user0/config/setting.ini`, SD 사본 `/mnt/mmc0/config/setting.ini`)는 회사 PC 장비와 같다. 랙 장비의 호스트 이름은 `xvd302` 다.
+- 랙 장비에는 샘플 영상이 들어가서 `AdasSampleReader … 45km/h` 같은 ADAS 줄이 계속 찍힌다. `absent` 판정에 이 줄이 걸리지 않는지 본다.
+- 설정 폴더(`/mnt/user0/config/`, `/mnt/mmc0/config/`)에는 예전 백업 파일이 수십 개 있다. 지우거나 옮기지 않는다.
+
+### 하네스·다른 작업과 겹치지 않게
+
+- XVD 정기 하네스는 다른 4대만 쓴다. 잠금은 없다. 하네스가 돌고 있어도 검증1 을 돌린다.
+- **`adb kill-server`, `adb start-server`, `adb reconnect` 를 하지 않는다.** 랙 PC 의 adb 서버 하나를 하네스와 같이 쓴다. 서버를 내리면 돌고 있는 하네스가 끊긴다.
+- adb 가 끊기면(USB 가 빠진 것일 수 있다) 살리려고 하지 않는다. 멈추고, 멈춤 이유에 장비 이름과 마지막으로 본 로그 줄을 적는다. 사람이 USB 를 다시 꽂아야 한다.
+- PDU 의 다른 채널(CH3~CH8)과 공통 전원은 건드리지 않는다.
+
+### 근거 로그 넘기기
+
+CRX 계열(7번)과 같다. 실행 폴더의 `syslog.log`, `events.jsonl`, `summary.txt`, `ws_*.jsonl` 을 통째로 `C:\fw674\qa_base_<장비 이름>\work\<일감>\logs\<장비 이름>\<실행 시각>\` 에 복사한다. 실행기가 검토함의 같은 위치로 옮긴다. evidence 에는 두 경로를 적고, 줄 번호는 복사한 `syslog.log` 의 줄 번호다. 200MB 를 넘으면 복사하지 않고 note 에 적는다.
+
+### 끝난 뒤
+
+- `python xvd_fwswap.py check <장비>` 로 설정이 시작 때와 같은지 본다(rack_fw_method.md 의 XVD-302 절). `RESULT DIFF` 면 그 줄을 그대로 적는다.
+- `python xvd_run.py preflight <장비>` 를 한 번 더 돌려 설정 백업과 가짜 서버 주소가 남지 않았는지 본다.
+- 임시 spec 은 지우지 않는다.
