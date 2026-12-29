@@ -19,6 +19,8 @@ spec.json
       {"do": "setting", "set": {"NEWKEY": "VAL"}, "add": {"NEWKEY": "OLDKEY"}}   파일에 없는 NEWKEY 를 기존 키 OLDKEY 다음 줄에 넣는다. 원복하면 사라진다
       {"do": "reboot"},                                  adb 셸에서 sync 후 reboot, 부팅 완료((LogWriter) BOOT)까지 기다림
       {"do": "acc_cycle", "off_s": 20},                  릴레이로 ACC 를 끊었다 넣음(회사 PC 는 두 장비가 같은 CH1, 랙은 장비마다 다른 채널). spec 맨 위에 "allow_acc": true 가 있어야 한다
+      {"do": "acc_off"},                                 ACC 만 끊고 기다리지 않는다(랙 장비 전용. 랙은 B+ 가 살아 있어 꺼지지 않고 Guard 로 간다). "allow_acc": true 필요
+      {"do": "acc_on"},                                  ACC 를 다시 넣는다. 빼먹어도 TC 가 끝나면(실패해도) 실행기가 반드시 넣고 되읽어 확인한다
       {"do": "wait", "pattern": "정규식", "timeout": 120},  마지막 재부팅(없으면 TC 시작) 뒤 로그에 나올 때까지 기다림
       {"do": "absent", "pattern": "정규식"},              마지막 재부팅(없으면 TC 시작) 뒤 지금까지 로그에 없어야 함
       {"do": "shell", "cmd": "셸 명령", "expect": "정규식"}, 출력에 정규식이 있어야 함(expect 없으면 출력만 남김)
@@ -389,6 +391,7 @@ class Runner:
         self.ws = None              # 가짜 서버가 떠 있으면 {"proc", "log", "stop"}
         self.psu_home = None        # psu 스텝이 전압을 바꿨으면 처음 설정 전압
         self.psu_low_at = None      # 전압을 처음 전압보다 내린 시각
+        self.acc_off_at = None      # acc_off 스텝이 ACC 를 끊어 둔 시각(다시 넣으면 None)
 
     def event(self, **kw):
         kw["at"] = time.strftime("%H:%M:%S")
@@ -537,6 +540,21 @@ class Runner:
             self.col.mark("ACC ON")
         hit = self.wait_boot(start, 240)
         return start, hit
+
+    def acc_back(self):
+        """acc_off 로 끊어 둔 ACC 를 다시 넣고 되읽어 확인한다. (됐는지, 끊겨 있던 초)"""
+        off_s = round(time.time() - self.acc_off_at) if self.acc_off_at else 0
+        ch = DUTS[self.name]["acc_ch"]
+        try:
+            acc_set(True, self.name)
+            ok, err = True, ""
+        except Exception as e:          # noqa: BLE001
+            ok, err = False, str(e)
+        self.event(kind="acc_restore", ok=ok, ch=ch, off_s=off_s, error=err)
+        self.col.mark(f"ACC ON (CH{ch}, {off_s}초 끊겨 있었음): {'OK' if ok else 'NG ' + err}")
+        if ok:
+            self.acc_off_at = None
+        return ok, off_s
 
     # ---- 설정
     def setting_apply(self, kv, allow_ws=False, add=()):
@@ -865,6 +883,27 @@ class Runner:
                         base, ok = start, bool(hit)
                         rec.update(boot_line=hit[0] if hit else None)
                         note = "" if hit else "ACC 를 넣은 뒤 부팅 완료 줄이 안 나옴(꺼지지 않았을 수도 있다)"
+                elif do == "acc_off":
+                    if not DUTS[self.name].get("rack"):
+                        ok, note = False, "이 장비는 acc_off 를 쓰지 않음(회사 PC 벤치는 두 장비가 같은 ACC 채널). 랙 장비 전용"
+                    elif not self.spec.get("allow_acc"):
+                        ok, note = False, "spec 에 allow_acc 가 없음"
+                    elif self.acc_off_at is not None:
+                        ok, note = False, "ACC 가 이미 끊겨 있음(acc_on 없이 acc_off 를 두 번)"
+                    else:
+                        base = self.col.count()
+                        self.col.mark(f"ACC OFF (CH{DUTS[self.name]['acc_ch']}, 기다리지 않음)")
+                        acc_channel(self.name)              # 채널 이름이 다르면 여기서 멈춘다(아직 아무것도 안 건드림)
+                        self.acc_off_at = time.time()       # 끊는 도중 오류가 나도 TC 끝에서 다시 넣도록 먼저 적는다
+                        acc_set(False, self.name)
+                        rec.update(ch=DUTS[self.name]["acc_ch"])
+                elif do == "acc_on":
+                    if self.acc_off_at is None:
+                        note = "끊은 적이 없어서 그대로 둠"
+                    else:
+                        ok, off_s = self.acc_back()
+                        rec.update(ch=DUTS[self.name]["acc_ch"], off_s=off_s)
+                        note = "" if ok else "ACC 를 다시 넣지 못함"
                 elif do == "wait":
                     rx, end, hit = re.compile(st["pattern"]), time.time() + float(st.get("timeout", 60)), None
                     while time.time() < end and not hit:
@@ -942,12 +981,20 @@ class Runner:
             steps.append(rec)
             say(f"  {cid} 스텝 {no} {do}: {'OK' if ok else 'NG ' + note}")
             if not ok:
-                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "fake_ws", "psu") else "실패"
+                outcome = "미실행" if do in ("setting", "reboot", "acc_cycle", "acc_off", "acc_on", "fake_ws", "psu") else "실패"
                 if rec.get("adb_lost"):
                     outcome = "확인 필요"      # 판정 스텝은 끝났을 수 있다. 장비 문제인지 adb 문제인지 사람이 본다
                 break
         self.ws_stop()                  # 가짜 서버를 내리고 adb reverse 를 푼다(설정 원복은 아래에서)
         restore_note = ""
+        if self.acc_off_at is not None:  # ACC 부터 다시 넣는다(설정 원복의 재부팅은 ACC 가 들어온 상태에서 해야 한다)
+            ok, off_s = self.acc_back()
+            if ok:
+                restore_note = f"ACC 다시 넣음({off_s}초 끊겨 있었음). "
+                time.sleep(15)          # Guard 에서 Active 로 돌아올 시간
+            else:
+                restore_note = f"ACC 원복 실패(CH{DUTS[self.name]['acc_ch']} 가 꺼진 채일 수 있음). "
+                outcome = "확인 필요"
         if self.psu_home is not None:   # 전압부터 되돌린다(설정 원복의 재부팅은 정상 전압에서 해야 한다)
             home = self.psu_home
             if self.psu_back()[0]:
@@ -995,6 +1042,11 @@ class Runner:
                     break
         finally:
             self.ws_stop()
+            if self.acc_off_at is not None:     # TC 도중에 끊겨도 ACC 는 다시 넣는다
+                try:
+                    self.acc_back()
+                except Exception as e:          # noqa: BLE001
+                    say(f"ACC 원복 중 오류: {e}")
             if self.psu_home is not None:       # TC 도중에 끊겨도 전압은 되돌린다
                 try:
                     self.psu_back()
