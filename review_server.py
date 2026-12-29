@@ -813,6 +813,136 @@ def _job_lock(jid):
     return None
 
 
+# ---- 자동 진행(2026-12-29 사용자 결정): 설정(bench_map.json 의 auto_flow)에 켜 둔 제품은 사람이 누르지 않아도
+#      빌드 시작 → 검증1 → 검증2 → 회귀 후보 넣기 까지 이어서 요청한다. 현황판의 버튼과 같은 함수를 부른다(같은 거부 조건).
+#      한 단계는 일감마다 한 번만 자동으로 넣는다. 멈춘 것을 다시 넣지 않는다(사람이 보고 다시 누른다).
+AUTO_FLOW_EVERY = 60
+
+
+def _auto_conf():
+    try:
+        m = json.loads(read_text(os.path.join(HERE, "bench_map.json"))).get("auto_flow") or {}
+    except Exception:
+        return {}
+    return dict((k, v) for k, v in m.items() if not k.startswith("_") and isinstance(v, dict) and v.get("enabled"))
+
+
+def _auto_mark(jid, **kv):
+    """일감 파일의 autoFlow 칸에 자동으로 한 일을 남긴다(다시 읽어서 그 칸만 고친다)."""
+    path = os.path.join(BASE, "queue", jid + ".json")
+    job = json.loads(read_text(path))
+    job["autoFlow"] = dict(job.get("autoFlow") or {}, **kv)
+    write_atomic(path, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+
+
+def auto_flow_tick(dry=False, conf=None):
+    """자동 진행 한 바퀴. dry 면 아무것도 하지 않고 할 일 목록만 돌려준다. 돌려주는 값: [(일감 id, 한 일, 설명)]."""
+    import glob as _glob
+    conf = _auto_conf() if conf is None else conf
+    out = []
+    if not conf:
+        return out
+    jobs, busy = [], set()
+    for path in sorted(_glob.glob(os.path.join(BASE, "queue", "*.json"))):
+        try:
+            job = json.loads(read_text(path))
+        except Exception:
+            continue
+        req = job.get("verifyRequest") or {}
+        if req.get("state") in ("요청됨", "시작함") and req.get("step") == "verify1" and req.get("device"):
+            busy.add(str(req.get("device")))            # 이 장비로 이미 요청이 걸려 있다(자동이든 사람이든)
+        if job.get("config") in conf and job.get("mode") == "검증" and job.get("issueKey"):
+            jobs.append(job)
+    jobs.sort(key=lambda j: str(j.get("createdAt") or ""))       # 오래된 것부터(커밋 순서대로 올려야 내려 올리기가 적다)
+    building = False
+    for job in jobs:
+        st = _build_state(str(job.get("branch") or ""))
+        building = building or bool(st and st.get("running"))
+
+    def act(jid, what, text, fn, **mark):
+        out.append((jid, what, text))
+        if dry:
+            return True
+        try:
+            fn()
+        except Refused as e:
+            _auto_mark(jid, **{what + "Note": str(e)[:300], what + "NoteAt": now_iso()})
+            audit("auto-flow-refused", jid, "%s: %s" % (what, str(e)[:200]))
+            return False
+        except Exception as e:
+            audit("auto-flow-error", jid, "%s: %s: %s" % (what, type(e).__name__, str(e)[:200]))
+            return False
+        _auto_mark(jid, **mark)
+        audit("auto-flow", jid, "%s %s" % (what, text))
+        return True
+
+    for job in jobs:
+        jid, a, steps = job["id"], conf[job["config"]], job.get("steps") or {}
+        req, af = job.get("verifyRequest") or {}, job.get("autoFlow") or {}
+        if req.get("state") in ("요청됨", "시작함") or steps.get("tc") != "완료" or steps.get("verify1") == "검증 제외":
+            continue
+        if steps.get("verify1") == "완료":
+            if steps.get("verify2") in (None, "대기") and a.get("verify2") and not af.get("verify2At"):
+                if req.get("step") == "verify2" and req.get("state") == "멈춤":
+                    continue                                        # 멈춘 검증2 는 사람이 본다
+                if _verify2_empty(job):
+                    continue
+                act(jid, "verify2", "검증2 요청", lambda jid=jid: act_verify_request({"job": jid, "step": "verify2"}), verify2At=now_iso())
+            elif steps.get("verify2") == "완료" and a.get("regress") and not af.get("regressAt"):
+                rg = job.get("regress") or {}
+                if (rg.get("counts") or {}).get("후보") and not rg.get("decidedBy") and not rg.get("approvedAt"):
+                    act(jid, "regress", "회귀 후보 %d건 넣기(관찰 표시)" % (rg.get("counts") or {}).get("후보"),
+                        lambda jid=jid, a=a: _auto_regress(jid, a), regressAt=now_iso())
+            continue
+        if steps.get("verify1") not in (None, "대기") or not a.get("verify1") or af.get("verify1At"):
+            continue
+        if req.get("step") == "verify1" and req.get("state") == "멈춤":
+            continue                                                # 멈춘 검증1 은 사람이 본다
+        devices = _verify_devices(job)
+        if len(devices) != 1:
+            continue                                                # 장비가 하나로 정해진 제품만 자동으로 넣는다
+        dev = devices[0]
+        ready = _firmware_ready(job)
+        if ready is True:
+            if dev in busy or _verify1_scope(jid) == 0:
+                continue                                            # 한 장비에 한 건씩, 오래된 것부터
+            if act(jid, "verify1", "검증1 요청 (%s)" % dev,
+                   lambda jid=jid, dev=dev: act_verify_request({"job": jid, "step": "verify1", "device": dev}), verify1At=now_iso()):
+                busy.add(dev)
+        elif ready is False and a.get("build") and not building and not af.get("buildAt") and not af.get("buildNote"):
+            if act(jid, "build", "빌드 시작 (%s)" % job.get("branch"), lambda jid=jid: act_build_request({"job": jid}), buildAt=now_iso()):
+                building = True
+    return out
+
+
+def _auto_regress(jid, a):
+    """검증2 까지 끝난 일감의 회귀 후보를 자동으로 넣고(사람이 고른 적이 없을 때만) 관찰 표시를 남긴다."""
+    conf = json.loads(read_text(os.path.join(HERE, "office_config.json"))).get("regress") or {}
+    _, d = _regress_load(jid)
+    skip = set(conf.get("skipFlags") or [])
+    pick = [x["no"] for x in d.get("items") or [] if x.get("state") == "후보" and not set(x.get("flags") or []) & skip]
+    r = act_regress_approve({"job": jid, "cases": pick, "auto": True})
+    store = os.path.join(REGRESS_DIR, "store", jid + ".json")
+    if pick and os.path.isfile(store):
+        cur = json.loads(read_text(store))
+        # 관찰: 정기 하네스에서 need 회차 연속 통과하기 전에는 정식 집계에 넣지 않는다(집계 쪽이 이 칸을 본다)
+        cur["observe"] = {"since": now_iso(), "need": int(a.get("observeRounds") or 5)}
+        write_atomic(store, json.dumps(cur, ensure_ascii=False, indent=2) + "\n")
+    return r
+
+
+def _auto_flow_loop():
+    while True:
+        time.sleep(AUTO_FLOW_EVERY)
+        try:
+            auto_flow_tick()
+        except Exception as e:
+            try:
+                audit("auto-flow-error", "-", "%s: %s" % (type(e).__name__, str(e)[:200]))
+            except Exception:
+                pass
+
+
 def _extra_busy(job):
     """둘째 장비의 검증1 이 요청됐거나 도는 중인가."""
     return (job.get("verifyExtra") or {}).get("state") in ("요청됨", "시작함")
@@ -3004,6 +3134,7 @@ def main():
         return 2
     if not args.no_toast:
         threading.Thread(target=watch_new_drafts, args=(30,), daemon=True).start()
+    threading.Thread(target=_auto_flow_loop, daemon=True).start()      # 설정에 켜 둔 제품이 없으면 아무것도 하지 않는다
     print("QA 검토함: http://127.0.0.1:%d/   (검토함 폴더: %s)" % (args.port, BASE))
     print("끝내려면 Ctrl+C")
     try:

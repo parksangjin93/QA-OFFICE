@@ -117,5 +117,9 @@
     "vmc8pro": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM36", "acc": 4, "vcc": 3},
     "xvm508": {"coterm": "http://127.0.0.1:8768/mcp", "console": "COM5", "acc": 8, "vcc": 7},
     "ix3000": {"coterm": "http://127.0.0.1:8767/mcp", "console": "COM10", "acc": 4, "vcc": 5}
+  },
+  "auto_flow": {
+    "_comment": "자동 진행(2026-12-29 사용자 결정). enabled 가 true 인 설정의 일감은 사람이 누르지 않아도 빌드 시작 → 검증1 → 검증2 → 회귀 후보 넣기를 이어서 요청한다. 시간 제한 없음. 한 단계는 일감마다 한 번만 자동으로 넣고, 멈춘 것은 다시 넣지 않는다. 한 장비에 한 건씩 오래된 일감부터. 빌드는 한 번에 하나. observeRounds: 회귀에 넣은 TC 를 정식 집계에 넣기 전 연속 통과해야 하는 회차 수.",
+    "XVD302": {"enabled": false, "build": true, "verify1": true, "verify2": true, "regress": true, "observeRounds": 5}
   }
 }
