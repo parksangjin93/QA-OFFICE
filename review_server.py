@@ -817,6 +817,24 @@ def _job_lock(jid):
 #      빌드 시작 → 검증1 → 검증2 → 회귀 후보 넣기 까지 이어서 요청한다. 현황판의 버튼과 같은 함수를 부른다(같은 거부 조건).
 #      한 단계는 일감마다 한 번만 자동으로 넣는다. 멈춘 것을 다시 넣지 않는다(사람이 보고 다시 누른다).
 AUTO_FLOW_EVERY = 60
+AUTO_PROBE_EVERY = 1800        # 장비 문제로 멈춘 장비는 이 간격으로 한 건만 다시 넣어 본다(사전 점검에서 걸리면 1분 안에 끝난다)
+_DEV_TROUBLE = re.compile(r"adb[^.\n]{0,60}(붙지 않|not found|끊)|USB 재연결")
+
+
+def _dev_trouble(req):
+    """장비 문제로 멈춘 검증1 요청인가(2026-12-30). 사전 점검에서 멈춘 것(검증을 시작하지 않음)과 도는 중 adb 가 끊긴 것.
+    이런 멈춤은 일감 탓이 아니라서 자동 요청 1회로 세지 않는다."""
+    if not isinstance(req, dict) or req.get("step") != "verify1" or req.get("state") != "멈춤":
+        return False
+    why = str(req.get("why") or "")
+    return why.startswith("사전 점검에서 멈춤") or bool(_DEV_TROUBLE.search(why))
+
+
+def _iso_ts(s):
+    try:
+        return datetime.fromisoformat(str(s)).timestamp()
+    except Exception:
+        return 0.0
 
 
 _AUTO_HEAD = {}
@@ -856,17 +874,31 @@ def auto_flow_tick(dry=False, conf=None):
     if not conf:
         return out
     jobs, busy = [], set()
+    ok_at, down_at = {}, {}                                 # 장비별: 마지막으로 검증1 이 끝난 때 / 마지막으로 장비 문제로 멈춘 때
     for path in sorted(_glob.glob(os.path.join(BASE, "queue", "*.json"))):
         try:
             job = json.loads(read_text(path))
         except Exception:
             continue
         req = job.get("verifyRequest") or {}
+        v1 = job.get("verify1") or {}
+        if v1.get("device") and v1.get("at"):
+            ok_at[str(v1["device"])] = max(ok_at.get(str(v1["device"]), 0.0), _iso_ts(v1["at"]))
+        if _dev_trouble(req) and req.get("device"):
+            down_at[str(req["device"])] = max(down_at.get(str(req["device"]), 0.0), _iso_ts(req.get("endedAt") or req.get("at")))
         if req.get("state") in ("요청됨", "시작함") and req.get("step") == "verify1" and req.get("device"):
             busy.add(str(req.get("device")))            # 이 장비로 이미 요청이 걸려 있다(자동이든 사람이든)
         if job.get("config") in conf and job.get("mode") == "검증" and job.get("issueKey"):
             jobs.append(job)
     jobs.sort(key=lambda j: str(j.get("createdAt") or ""))       # 오래된 것부터(커밋 순서대로 올려야 내려 올리기가 적다)
+    # 장비가 죽은 것으로 보는 조건: 그 장비의 마지막 일이 "장비 문제로 멈춤"이다. 이 동안은 새 일감을 넣지 않고,
+    # 멈춘 일감 중 가장 오래된 한 건만 AUTO_PROBE_EVERY 마다 다시 넣어 본다. 그 한 건이 돌기 시작하면 풀린다.
+    down = dict((d, t) for d, t in down_at.items() if t > ok_at.get(d, 0.0))
+    probe = {}
+    for job in jobs:
+        rq = job.get("verifyRequest") or {}
+        if _dev_trouble(rq) and str(rq.get("device")) in down:
+            probe.setdefault(str(rq.get("device")), job["id"])
     building = False
     for job in jobs:
         st = _build_state(str(job.get("branch") or ""))
@@ -907,14 +939,17 @@ def auto_flow_tick(dry=False, conf=None):
                     act(jid, "regress", "회귀 후보 %d건 넣기(관찰 표시)" % (rg.get("counts") or {}).get("후보"),
                         lambda jid=jid, a=a: _auto_regress(jid, a), regressAt=now_iso())
             continue
-        if steps.get("verify1") not in (None, "대기") or not a.get("verify1") or af.get("verify1At"):
+        dt = _dev_trouble(req)
+        if steps.get("verify1") not in (None, "대기") or not a.get("verify1") or (af.get("verify1At") and not dt):
             continue
-        if req.get("step") == "verify1" and req.get("state") == "멈춤":
-            continue                                                # 멈춘 검증1 은 사람이 본다
+        if req.get("step") == "verify1" and req.get("state") == "멈춤" and not dt:
+            continue                                                # 멈춘 검증1 은 사람이 본다(장비 문제로 멈춘 것만 다시 넣는다)
         devices = _verify_devices(job)
         if len(devices) != 1:
             continue                                                # 장비가 하나로 정해진 제품만 자동으로 넣는다
         dev = devices[0]
+        if dev in down and (probe.get(dev) != jid or time.time() - down[dev] < AUTO_PROBE_EVERY):
+            continue                                                # 장비가 죽어 있다. 확인용 한 건만, 간격을 두고
         ready = _firmware_ready(job)
         if ready is True:
             if dev in busy or _verify1_scope(jid) == 0:
