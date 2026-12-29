@@ -5,6 +5,7 @@
   python xvd_fwswap.py state   <장비>              읽기만: 버전, setting.ini md5·줄 수, 설정 폴더 목록, SD 여유
   python xvd_fwswap.py backup  <장비>              state 와 같은 내용을 PC 의 백업 폴더에 남긴다(장비에는 아무것도 쓰지 않는다)
   python xvd_fwswap.py install <장비> <이미지 경로>  이미지를 adb 로 넣고 md5 를 대조한 뒤 재부팅. md5 가 다르면 설치 안 함
+                                                   마지막 줄: RESULT OK <버전> (바뀜) / RESULT SAME <버전> (이미 그 버전이라 안 넣음) / RESULT FAIL …
   python xvd_fwswap.py check   <장비>              backup 때와 비교(버전 빼고): setting.ini md5, 설정 폴더 목록. 다르면 종료 코드 1
 
 장비: xvd302_xt, xvd302_vz (회사 PC 벤치), rack_xvd302_xt (랙 #4), rack_xvd302_vz (랙 #5)
@@ -119,12 +120,19 @@ def xvd_install(name, img_path):
         raise SystemExit(f"이미지 파일이 없음: {src}")
     need_adb(name, serial)
     want_ver = src.stem[len(prefix):]
-    md5 = md5_file(src)
-    size_mb = src.stat().st_size // 1048576 + 1
-    res = {"dut": name, "image": str(src), "md5": md5, "start": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": False}
+    res = {"dut": name, "image": str(src), "md5": "", "start": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": False}
     try:
         res["pre"] = xvd_state(serial)
         say("설치 전:", res["pre"]["version"])
+        if res["pre"]["version"] == want_ver:
+            # 같은 버전을 넣으면 장비는 플래시하지 않는데 버전은 맞게 읽혀서 성공처럼 보인다(2026-12-29 랙 #4 에서 확인).
+            # 그래서 아무것도 넣지 않고 따로 표시한다. 장비에는 아무것도 쓰지 않았다.
+            res["note"] = "장비가 이미 이 버전이라 설치하지 않음"
+            res["same"] = True
+            print("RESULT", "SAME", want_ver, "| 장비가 이미 이 버전이라 설치하지 않음(장비에 아무것도 쓰지 않았음)")
+            return
+        md5 = res["md5"] = md5_file(src)
+        size_mb = src.stat().st_size // 1048576 + 1
         adb_sh(serial, f"rm -f {TMP} /mnt/mmc0/program/*.img; sync")
         free = adb_sh(serial, "df -m /mnt/mmc0 | tail -1").split()
         if len(free) >= 4 and free[3].isdigit() and int(free[3]) < size_mb + 100:
