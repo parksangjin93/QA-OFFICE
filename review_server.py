@@ -830,6 +830,22 @@ def _dev_trouble(req):
     return why.startswith("사전 점검에서 멈춤") or bool(_DEV_TROUBLE.search(why))
 
 
+def _auto_build_wait(a, branch, now=None):
+    """자동 빌드를 지금 걸면 안 되는 이유. 걸어도 되면 ''(2026-12-30 사용자 결정).
+    매 커밋마다 빌드하지 않는다: 브랜치별로 마지막 빌드 시작(자동이든 버튼이든) 뒤 buildEveryHours 시간이 지나야 하고,
+    평일 buildHours 시간대에만 건다. 그 사이 쌓인 커밋은 다음 빌드(뒤 빌드)로 묶여 검증된다."""
+    now = now or datetime.now().astimezone()
+    hrs = a.get("buildHours") or [7, 18]
+    if now.weekday() >= 5 or not (int(hrs[0]) <= now.hour < int(hrs[1])):
+        return "빌드 시간대(평일 %d~%d시)가 아님" % (int(hrs[0]), int(hrs[1]))
+    gap = float(a.get("buildEveryHours") if a.get("buildEveryHours") is not None else 3)
+    st = _build_state(branch)
+    last = _iso_ts((st or {}).get("at"))
+    if last and now.timestamp() - last < gap * 3600:
+        return "마지막 빌드(%s) 뒤 %g시간이 안 지남" % (str(st.get("at"))[11:16], gap)
+    return ""
+
+
 def _iso_ts(s):
     try:
         return datetime.fromisoformat(str(s)).timestamp()
@@ -961,7 +977,7 @@ def auto_flow_tick(dry=False, conf=None):
             head = _auto_head(job)
             is_head = bool(head) and head == job.get("sha")
             if is_head and a.get("build") and not af.get("buildAt") and not af.get("buildNote"):
-                if not building and act(jid, "build", "빌드 시작 (%s)" % job.get("branch"),
+                if not building and not _auto_build_wait(a, str(job.get("branch") or "")) and act(jid, "build", "빌드 시작 (%s)" % job.get("branch"),
                                         lambda jid=jid: act_build_request({"job": jid}), buildAt=now_iso()):
                     building = True
                 continue                                            # 최신 커밋은 제 빌드를 기다린다
